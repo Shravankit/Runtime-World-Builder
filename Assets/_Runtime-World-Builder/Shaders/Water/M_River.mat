@@ -28,7 +28,7 @@ Material:
     - _Cycle: 2
     - _DepthDistance: 2.5
     - _EdgeSoftness: 0.25
-    - _FlowSpeed: 1.6
+    - _FlowSpeed: 10
     - _FoamAmount: 1
     - _FoamDistance: 0.7
     - _FoamNoiseScale: 1.4

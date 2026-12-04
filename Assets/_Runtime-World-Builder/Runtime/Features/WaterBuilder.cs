@@ -7,8 +7,10 @@ namespace RuntimeWorldBuilder.Runtime.Features
 {
     public static class WaterBuilder
     {
+        const float RiverSpacing = 3f;
+
         public static LakeData CreateLake(TerrainWorld world, TerrainSettings s, Vector2 center, float radius, float depth,
-    FeatureMaterials mats, Transform parent)
+            FeatureMaterials mats, Transform parent)
         {
             string label = depth > 4f ? "Lake" : "Pond";
             var feature = new GameObject(label);
@@ -30,26 +32,12 @@ namespace RuntimeWorldBuilder.Runtime.Features
             return lake;
         }
 
+        /// Old entry point (used by FeaturePlacer). Rivers are now editable features, see FeatureOps.
         public static RiverData CreateRiver(TerrainWorld world, TerrainSettings s, List<Vector2> control, float width, float depth,
             FeatureMaterials mats, Transform parent)
         {
-            var feature = new GameObject("River");
-            feature.transform.SetParent(parent, false);
-
-            RiverData river = null;
-            world.BeginEdit("River");
-            try { river = CreateRiverInternal(world, s, control, width, depth, mats, feature.transform); }
-            finally
-            {
-                if (river != null)
-                    world.AddEditHook(
-                        () => { if (feature != null) feature.SetActive(false); WaterRegistry.Remove(river); },
-                        () => { if (feature != null) { feature.SetActive(true); WaterRegistry.Add(river); } },
-                        () => { if (feature != null) UnityEngine.Object.Destroy(feature); });
-                world.EndEdit();
-            }
-            if (river == null) UnityEngine.Object.Destroy(feature);
-            return river;
+            var f = FeatureOps.CreateRiver(world, s, control, width, depth, mats, parent);
+            return f != null ? f.River : null;
         }
 
         // ---------------- Lake / pond (a pond is just a small, shallow lake) ----------------
@@ -119,22 +107,52 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
         // ---------------- River ----------------
         /// control[0] should be the upstream (higher) end. The bed only ever slopes downhill along the path.
+        /// seed = meander seed (kept in the feature so editing a point does not re-roll the whole shape).
+        /// If the path reaches an existing river or lake it ENDS there (a confluence) instead of crossing it.
+        /// delta (optional) records every terrain sample the river changes.
         public static RiverData CreateRiverInternal(TerrainWorld world, TerrainSettings s, List<Vector2> control, float width, float depth,
-    FeatureMaterials mats, Transform parent)
+            float seed, FeatureMaterials mats, Transform parent, HeightDelta delta)
         {
-            const float Spacing = 3f;
-            var raw = PathSpline.Sample(control, Spacing);
+            var raw = PathSpline.Sample(control, RiverSpacing);
+            if (raw.Count < 2) return null;
+
+            var water = BuildRiver(world, s, raw, width, depth, seed, mats, parent, delta);
+            if (water == null) return null;
+
+            var data = new RiverData { HalfWidth = width * 0.5f };
+            data.Points.AddRange(water);
+            WaterRegistry.Add(data);
+            return data;
+        }
+
+        static List<Vector3> BuildRiver(TerrainWorld world, TerrainSettings s, List<Vector2> raw, float width, float depth,
+            float seed, FeatureMaterials mats, Transform parent, HeightDelta delta)
+        {
+            const float Spacing = RiverSpacing;
+            float maxH = s.maxHeight, hw = width * 0.5f;
+
+            // 0) confluence: stop where the path meets another river or lake (skip the first few samples, so a river
+            //    may start right next to one). Without this, the second river dug a channel under the first river's
+            //    water and left it floating in the air.
+            float mergeLevel = float.NaN;
+            for (int i = 3; i < raw.Count; i++)
+                if (WaterRegistry.TryGet(raw[i].x, raw[i].y, hw * 0.6f, out float lv))
+                {
+                    raw = raw.GetRange(0, i + 1);
+                    mergeLevel = lv;
+                    break;
+                }
+
             int n = raw.Count;
             if (n < 2) return null;
 
-            float maxH = s.maxHeight, hw = width * 0.5f;
             float valley = Mathf.Max(width * 3f, 20f);          // how far the valley sides blend into natural ground
             float d0 = Mathf.Min(depth, width * 0.2f);          // real rivers are shallow compared to their width
             int taperN = Mathf.Max(3, Mathf.CeilToInt(Mathf.Max(width * 2f, 20f) / Spacing));
 
             // 1) gentle meander so it doesn't look ruler-straight
             var pts = new List<Vector2>(n);
-            float seed = Random.Range(0f, 500f), amp = width * 1.0f;
+            float amp = width * 1.0f;
             for (int i = 0; i < n; i++)
             {
                 Vector2 t = raw[Mathf.Min(i + 1, n - 1)] - raw[Mathf.Max(i - 1, 0)];
@@ -174,6 +192,19 @@ namespace RuntimeWorldBuilder.Runtime.Features
             for (int i = 0; i < n; i++) surf[i] = Mathf.Min(surf[i], orig[i]);   // smoothing may only lower it
             for (int i = 1; i < n; i++) surf[i] = Mathf.Min(surf[i], surf[i - 1]); // always flows downhill
 
+            // easing into the water level of the river / lake it joins
+            if (!float.IsNaN(mergeLevel))
+            {
+                int blend = Mathf.Min(n - 1, taperN);
+                for (int k = 0; k <= blend; k++)
+                {
+                    int i = n - 1 - k;
+                    float t = Mathf.SmoothStep(0f, 1f, 1f - k / (float)Mathf.Max(1, blend));
+                    surf[i] = Mathf.Min(surf[i], Mathf.Lerp(surf[i], mergeLevel, t));
+                }
+                for (int i = 1; i < n; i++) surf[i] = Mathf.Min(surf[i], surf[i - 1]);
+            }
+
             // 3) bed and water-surface polylines (bed rises to the surface at both ends)
             var bed = new List<Vector3>(n);
             var water = new List<Vector3>(n);
@@ -198,7 +229,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 else if (d <= hw) target = Mathf.Lerp(bedY, surY, Mathf.SmoothStep(0f, 1f, (d - inner) / (hw - inner)));
                 else target = Mathf.Lerp(surY, curM, Mathf.SmoothStep(0f, 1f, (d - hw) / valley));
                 return Mathf.Min(curM, target) / maxH;
-            });
+            }, delta);
 
             // 5) water ribbon; slightly wider than the channel so its edges tuck under the shore
             var riverGo = RibbonMesh.SpawnChunked("River", water, width + 0.4f, 0f, 0.1f, false, mats.Water, parent, false, false);
@@ -206,10 +237,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
             block.SetFloat("_Width", width + 0.4f);
             foreach (var r in riverGo.GetComponentsInChildren<MeshRenderer>()) r.SetPropertyBlock(block);
 
-            var data = new RiverData { HalfWidth = hw };
-            data.Points.AddRange(water);
-            WaterRegistry.Add(data);
-            return data;
+            return water;
         }
     }
 }

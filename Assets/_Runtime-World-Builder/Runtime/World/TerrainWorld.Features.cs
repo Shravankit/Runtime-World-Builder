@@ -10,7 +10,8 @@ namespace RuntimeWorldBuilder.Runtime.World
         /// Deform terrain inside a world-space XZ rectangle with a per-sample function.
         /// One undo step. Shared chunk edges get the same result because f depends only on world position + current height.
         /// Chunks inside the rectangle that f never changes are not snapshotted, uploaded or repainted.
-        public void ModifyHeights(string label, Vector2 min, Vector2 max, HeightFunc f)
+        /// If delta is given, every changed sample is recorded (before / after) so the change can be taken back later.
+        public void ModifyHeights(string label, Vector2 min, Vector2 max, HeightFunc f, HeightDelta delta = null)
         {
             float sp = s.CellSpacing;
             int res = s.heightmapResolution, last = res - 1;
@@ -43,6 +44,7 @@ namespace RuntimeWorldBuilder.Runtime.World
 
                             if (!touched) { Touch(d); touched = true; }   // lazy snapshot: still equals the "before" state here
                             H[z, x] = nv;
+                            delta?.Add(d.Coord, x, z, cur, nv);
                             if (x < rx0) rx0 = x; if (x > rx1) rx1 = x;
                             if (z < rz0) rz0 = z; if (z > rz1) rz1 = z;
                         }

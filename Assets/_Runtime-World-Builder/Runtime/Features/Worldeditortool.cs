@@ -13,6 +13,17 @@ namespace RuntimeWorldBuilder.Runtime.Features
     /// Drives Road / River / Lake / Pond / Raise / Lower / Smooth / Flatten / Erosion / Stamp from the rail tabs.
     /// Sculpt tools are a continuous brush: hold LMB and drag. Shift = invert Raise/Lower.
     /// [ ] and + - change brush size. One drag = one undo step.
+    ///
+    /// ROAD / RIVER (draw mode): click points, Enter / Build finishes, Backspace removes the last point, Esc cancels.
+    ///   If your first click is on the LAST point of an existing road / river, the new points continue that one.
+    ///
+    /// ROAD / RIVER (edit mode, key E or the Edit button): every road and river stays editable.
+    ///   Click a path           select it (its points show up)
+    ///   Drag a point           move it. The terrain under the old path is given back, the path is rebuilt on release.
+    ///   Shift + click path     add a point there
+    ///   Ctrl  + click terrain  add a point at the end
+    ///   Delete                 remove the selected point        Shift + Delete = delete the whole road / river
+    ///   Esc                    deselect / leave edit mode       Ctrl+Z undoes any of these
     public class WorldEditorTool : MonoBehaviour
     {
         private enum Mode { None, Stamp, Road, River, Lake, Pond, Hill, Valley, Flatten, Smooth, Erosion }
@@ -25,6 +36,14 @@ namespace RuntimeWorldBuilder.Runtime.Features
         [SerializeField] private float riverWidth = 24f, riverDepth = 4f;
         [SerializeField] private float lakeRadius = 45f, lakeDepth = 8f;
         [SerializeField] private float pondRadius = 12f, pondDepth = 2f;
+
+        [Header("Path editing")]
+        [Tooltip("Click within this many metres of the LAST point of a road / river to continue it (grows with its width).")]
+        [SerializeField] private float extendSnapDistance = 12f;
+        [SerializeField] private KeyCode editModeKey = KeyCode.E;
+        [Tooltip("UI Toolkit button names that switch to EDIT mode / back to DRAW mode. Put the names from your UXML here.")]
+        [SerializeField] private string[] editModeButtons = { "btn-spline-edit", "btn-water-edit-points" };
+        [SerializeField] private string[] drawModeButtons = { "btn-spline-draw", "btn-water-draw-spline" };
 
         [Header("Sculpt Brush")]
         [SerializeField] private float shapeRadius = 60f;
@@ -39,7 +58,14 @@ namespace RuntimeWorldBuilder.Runtime.Features
         [SerializeField] private RuntimeWorldBuilderUI builderUI;
 
         private Mode mode = Mode.None;
-        private readonly List<Vector2> points = new();
+        private readonly List<Vector2> points = new();     // draw mode: points clicked so far
+        private PathFeature extendFeature;                  // draw mode: the road / river being continued
+        private bool editMode;
+        private PathFeature selected;                       // edit mode
+        private int selIndex = -1;
+        private bool dragging;
+        private List<Vector2> draft;                        // control points while a point is being dragged
+        private readonly List<Vector2> preview = new();     // what the line + markers show
         private LineRenderer lineRenderer, brushRing;
         private Transform featureRoot;
         private VisualElement uiRoot;
@@ -64,6 +90,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
             EndStroke();
             HideRing();
             SetStamper(true);
+            ResetPathState();
             ClearPreviewLine();
         }
 
@@ -93,6 +120,9 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 Click("btn-spline-undo-pt", RemoveLastPoint);
                 Click("btn-water-undo-pt", RemoveLastPoint);
                 Click("btn-clear-features", ClearFeatures);
+
+                foreach (var n in editModeButtons) Click(n, () => SetEditMode(true));
+                foreach (var n in drawModeButtons) Click(n, () => SetEditMode(false));
 
                 BindSlider("sld-path-width", v => road.width = v);
                 BindSlider("sld-road-shoulder", v => road.shoulder = v);
@@ -130,6 +160,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
         private void Click(string name, System.Action a)
         {
+            if (string.IsNullOrEmpty(name)) return;
             var b = uiRoot.Q<Button>(name);
             if (b != null) b.clicked += a;
         }
@@ -209,7 +240,9 @@ namespace RuntimeWorldBuilder.Runtime.Features
         {
             EndStroke();
             mode = m;
-            Cancel();
+            editMode = false;
+            ResetPathState();
+            ClearPreviewLine();
             if (!IsBrush(m)) HideRing();
             Debug.Log("[WorldEditorTool] Active tool = " + m);
             builderUI?.SetStatusMessage(m == Mode.None ? "No terrain tool active" : $"Tool: {m}");
@@ -217,6 +250,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
         private static bool IsBrush(Mode m) =>
             m == Mode.Hill || m == Mode.Valley || m == Mode.Flatten || m == Mode.Smooth || m == Mode.Erosion;
+
+        private bool IsPathMode => mode == Mode.Road || mode == Mode.River;
 
         private void SetStamper(bool on)
         {
@@ -258,7 +293,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
         // ---------------- update ----------------
         private void Update()
         {
-            if (points.Count > 0) UpdateMarkers();
+            if (MarkerCount > 0) UpdateMarkers();
 
             bool overUI = IsPointerOverUI();
             bool preview = PlayerPreviewTool.Active;
@@ -273,6 +308,9 @@ namespace RuntimeWorldBuilder.Runtime.Features
             if (!ServiceRegistry.TryResolve<TerrainSettings>(out var settings)) return;
 
             if (brush) { UpdateBrush(world, settings, overUI); return; }
+
+            if (IsPathMode && !Typing() && Input.GetKeyDown(editModeKey)) SetEditMode(!editMode);
+            if (editMode && IsPathMode) { UpdateEdit(world, settings, overUI); return; }
 
             if (!Typing())
             {
@@ -293,10 +331,24 @@ namespace RuntimeWorldBuilder.Runtime.Features
             {
                 case Mode.Road:
                 case Mode.River:
-                    points.Add(p);
-                    RefreshLine(world, s);
-                    Status($"{mode}: {points.Count} points. Enter / Build to finish.");
-                    break;
+                    {
+                        var kind = mode == Mode.Road ? FeatureKind.Road : FeatureKind.River;
+                        // first click on the last point of an existing road / river = continue that one
+                        if (points.Count == 0 && extendFeature == null &&
+                            FeatureRegistry.TryFindEnd(p, extendSnapDistance, kind, out var existing))
+                        {
+                            extendFeature = existing;
+                            RefreshLine(world, s);
+                            Status($"Continuing the {kind.ToString().ToLower()}. Click to add points, Enter / Build to finish.");
+                            break;
+                        }
+                        points.Add(p);
+                        RefreshLine(world, s);
+                        Status(extendFeature != null
+                            ? $"Continuing: {points.Count} new point(s). Enter / Build to finish."
+                            : $"{mode}: {points.Count} points. Enter / Build to finish.");
+                        break;
+                    }
                 case Mode.Lake:
                     Status(WaterBuilder.CreateLake(world, s, p, lakeRadius, lakeDepth, materials, Root) != null ? "Lake created." : "Lake failed. Check Console.");
                     break;
@@ -304,6 +356,158 @@ namespace RuntimeWorldBuilder.Runtime.Features
                     Status(WaterBuilder.CreateLake(world, s, p, pondRadius, pondDepth, materials, Root) != null ? "Pond created." : "Pond failed. Check Console.");
                     break;
             }
+        }
+
+        // ---------------- edit mode (move / add / remove points of existing roads and rivers) ----------------
+        private void SetEditMode(bool on)
+        {
+            if (on && !IsPathMode) { Status("Pick the Road or River tool first."); return; }
+            if (editMode == on) return;
+
+            editMode = on;
+            ResetPathState();
+            ClearPreviewLine();
+            Status(on
+                ? "Edit points: click a road / river, drag its points. Shift+click path = add point, Ctrl+click = add at end, Delete = remove point, Shift+Delete = delete path."
+                : "Draw mode.");
+        }
+
+        private static float PickRadius(float cameraDistance) => Mathf.Max(4f, cameraDistance * 0.02f);
+
+        private void UpdateEdit(TerrainWorld world, TerrainSettings s, bool overUI)
+        {
+            bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) ||
+                        Input.GetKey(KeyCode.LeftCommand) || Input.GetKey(KeyCode.RightCommand);
+
+            if (!Typing())
+            {
+                if (Input.GetKeyDown(KeyCode.Escape))
+                {
+                    if (dragging) CancelDrag(world, s);
+                    else if (selected != null) Select(null, -1, world, s);
+                    else SetEditMode(false);
+                    return;
+                }
+                if (!dragging && selected != null && !ctrl && Input.GetKeyDown(KeyCode.Delete))
+                {
+                    if (shift) DeleteSelected(world, s); else RemoveSelectedPoint(world, s);
+                    return;
+                }
+            }
+
+            RaycastHit hit = default;
+            bool canRay = Camera.main != null && (dragging || !overUI);
+            bool hasHit = canRay && Physics.Raycast(Camera.main.ScreenPointToRay(Input.mousePosition), out hit, 20000f);
+            var p = new Vector2(hit.point.x, hit.point.z);
+
+            if (dragging)
+            {
+                if (Input.GetMouseButton(0)) { if (hasHit) { draft[selIndex] = p; RefreshLine(world, s); } }
+                else EndDrag(world, s);
+                return;
+            }
+
+            if (!hasHit || !Input.GetMouseButtonDown(0)) return;
+            float pickR = PickRadius(hit.distance);
+
+            // Ctrl + click: add a point at the end of the selected path
+            if (selected != null && ctrl)
+            {
+                var c = new List<Vector2>(selected.Control) { p };
+                ApplyEdit(world, s, c, c.Count - 1, "Point added at the end.");
+                return;
+            }
+
+            // Shift + click on the selected path: insert a point there
+            if (selected != null && shift &&
+                FeatureRegistry.TryPickPath(p, pickR, selected, out _, out int seg, out Vector2 q))
+            {
+                var c = new List<Vector2>(selected.Control);
+                c.Insert(seg + 1, q);
+                ApplyEdit(world, s, c, seg + 1, "Point added.");
+                return;
+            }
+
+            // grab a point: the selected path's first, then any path's
+            if (selected != null && FeatureRegistry.TryPickPoint(p, pickR, selected, out _, out int idx))
+            { BeginDrag(idx, world, s); return; }
+
+            if (FeatureRegistry.TryPickPoint(p, pickR, null, out var f, out idx))
+            { Select(f, idx, world, s); BeginDrag(idx, world, s); return; }
+
+            if (FeatureRegistry.TryPickPath(p, pickR, null, out f, out _, out _))
+            { Select(f, -1, world, s); return; }
+
+            Select(null, -1, world, s);
+        }
+
+        private void Select(PathFeature f, int index, TerrainWorld world, TerrainSettings s)
+        {
+            selected = f;
+            selIndex = index;
+            dragging = false;
+            draft = null;
+            RefreshLine(world, s);
+            if (f != null) Status($"{f.Name} selected ({f.Control.Count} points). Drag a point to move it.");
+        }
+
+        private void BeginDrag(int index, TerrainWorld world, TerrainSettings s)
+        {
+            selIndex = index;
+            draft = new List<Vector2>(selected.Control);
+            dragging = true;
+            RefreshLine(world, s);
+        }
+
+        private void EndDrag(TerrainWorld world, TerrainSettings s)
+        {
+            var moved = draft;
+            bool changed = selected != null && selIndex >= 0 && selIndex < selected.Control.Count &&
+                           (draft[selIndex] - selected.Control[selIndex]).sqrMagnitude > 0.25f;
+            dragging = false;
+            draft = null;
+
+            if (changed) ApplyEdit(world, s, moved, selIndex, "Point moved.");
+            else RefreshLine(world, s);
+        }
+
+        private void CancelDrag(TerrainWorld world, TerrainSettings s)
+        {
+            dragging = false;
+            draft = null;
+            RefreshLine(world, s);
+        }
+
+        private void ApplyEdit(TerrainWorld world, TerrainSettings s, List<Vector2> control, int newSelIndex, string okMessage)
+        {
+            if (FeatureOps.Rebuild(world, s, selected, control, materials))
+            {
+                selIndex = Mathf.Clamp(newSelIndex, -1, selected.Control.Count - 1);
+                Status(okMessage + " (Ctrl+Z to undo)");
+            }
+            else Status("Could not rebuild that path. Check Console.");
+            RefreshLine(world, s);
+        }
+
+        private void RemoveSelectedPoint(TerrainWorld world, TerrainSettings s)
+        {
+            if (selected == null) return;
+            if (selIndex < 0 || selIndex >= selected.Control.Count) { Status("Click a point first."); return; }
+            if (selected.Control.Count <= 2) { Status("A path needs at least 2 points. Shift+Delete deletes the whole path."); return; }
+
+            var c = new List<Vector2>(selected.Control);
+            c.RemoveAt(selIndex);
+            ApplyEdit(world, s, c, Mathf.Min(selIndex, c.Count - 1), "Point removed.");
+        }
+
+        private void DeleteSelected(TerrainWorld world, TerrainSettings s)
+        {
+            if (selected == null) return;
+            string name = selected.Name;
+            FeatureOps.Delete(world, selected);
+            Select(null, -1, world, s);
+            Status(name + " deleted, terrain restored. (Ctrl+Z to undo)");
         }
 
         // ---------------- sculpt brush ----------------
@@ -500,7 +704,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
             if (brushRing != null && brushRing.enabled) brushRing.enabled = false;
         }
 
-        // ---------------- finish / cancel ----------------
+        // ---------------- finish / cancel (draw mode) ----------------
         private void FinishCurrentFeature()
         {
             if (ServiceRegistry.TryResolve<TerrainWorld>(out var w) && ServiceRegistry.TryResolve<TerrainSettings>(out var s))
@@ -510,13 +714,28 @@ namespace RuntimeWorldBuilder.Runtime.Features
         private void Finish(TerrainWorld world, TerrainSettings s)
         {
             if (mode != Mode.Road && mode != Mode.River) return;
-            if (points.Count < 2) { Status("You need at least 2 points."); return; }
 
-            if (mode == Mode.Road)
-                Status(RoadBuilder.Build(world, s, points, road, materials, Root) ? "Road built." : "Road failed.");
+            int needed = extendFeature != null ? 1 : 2;
+            if (points.Count < needed)
+            {
+                Status(needed == 1 ? "Add at least 1 point to continue it." : "You need at least 2 points.");
+                return;
+            }
+
+            if (extendFeature != null)
+            {
+                // continuing = the same path with more points at the end (rebuilt in one undo step)
+                var c = new List<Vector2>(extendFeature.Control);
+                c.AddRange(points);
+                Status(FeatureOps.Rebuild(world, s, extendFeature, c, materials)
+                    ? $"{extendFeature.Name} extended." : $"{extendFeature.Name} could not be extended. Check Console.");
+            }
+            else if (mode == Mode.Road)
+                Status(FeatureOps.CreateRoad(world, s, points, road, materials, Root) != null ? "Road built." : "Road failed.");
             else
-                Status(WaterBuilder.CreateRiver(world, s, points, riverWidth, riverDepth, materials, Root) != null ? "River built." : "River failed.");
+                Status(FeatureOps.CreateRiver(world, s, points, riverWidth, riverDepth, materials, Root) != null ? "River built." : "River failed.");
 
+            extendFeature = null;
             points.Clear();
             ClearPreviewLine();
         }
@@ -529,7 +748,17 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
         private void RemoveLastPoint(TerrainWorld w, TerrainSettings s)
         {
-            if (points.Count == 0) return;
+            if (editMode) return;
+            if (points.Count == 0)
+            {
+                if (extendFeature != null)
+                {
+                    extendFeature = null;
+                    RefreshLine(w, s);
+                    Status("Continuing cancelled.");
+                }
+                return;
+            }
             points.RemoveAt(points.Count - 1);
             RefreshLine(w, s);
             Status($"{points.Count} points remaining.");
@@ -537,15 +766,43 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
         private void Cancel()
         {
-            points.Clear();
+            if (editMode) return;
+            ResetPathState();
             ClearPreviewLine();
         }
 
+        private void ResetPathState()
+        {
+            extendFeature = null;
+            selected = null;
+            selIndex = -1;
+            dragging = false;
+            draft = null;
+            points.Clear();
+        }
+
         // ---------------- preview ----------------
+        private int MarkerCount => preview.Count;
+
+        private void RebuildPreview()
+        {
+            preview.Clear();
+            if (editMode)
+            {
+                if (selected != null) preview.AddRange(draft ?? selected.Control);
+                return;
+            }
+            if (extendFeature != null && extendFeature.Control.Count > 0)
+                preview.Add(extendFeature.Control[extendFeature.Control.Count - 1]);
+            preview.AddRange(points);
+        }
+
         private void RefreshLine(TerrainWorld world, TerrainSettings s)
         {
             if (lineRenderer == null) return;
-            List<Vector2> sampled = points.Count >= 2 ? PathSpline.Sample(points, 4f) : points;
+
+            RebuildPreview();
+            List<Vector2> sampled = preview.Count >= 2 ? PathSpline.Sample(preview, 4f) : preview;
             lineRenderer.positionCount = sampled.Count;
             for (int i = 0; i < sampled.Count; i++)
             {
@@ -557,6 +814,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
         private void ClearPreviewLine()
         {
+            preview.Clear();
             if (lineRenderer != null) lineRenderer.positionCount = 0;
             UpdateMarkers();
         }
@@ -565,7 +823,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
         {
             if (featureRoot != null) { Destroy(featureRoot.gameObject); featureRoot = null; }
             WaterRegistry.Clear();
-            points.Clear();
+            FeatureRegistry.Clear();
+            ResetPathState();
             ClearPreviewLine();
             Status("Road and water objects cleared. Terrain carving remains.");
         }
@@ -580,7 +839,9 @@ namespace RuntimeWorldBuilder.Runtime.Features
         {
             if (!ServiceRegistry.TryResolve<TerrainWorld>(out var w) || !ServiceRegistry.TryResolve<TerrainSettings>(out var s)) return;
             if (markerMat == null) { markerMat = new Material(Shader.Find("Sprites/Default")); markerMat.color = new Color(1f, 0.3f, 0.1f); }
-            while (markers.Count < points.Count)
+
+            int count = preview.Count;
+            while (markers.Count < count)
             {
                 var m = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                 Destroy(m.GetComponent<Collider>());
@@ -591,14 +852,17 @@ namespace RuntimeWorldBuilder.Runtime.Features
             }
             for (int i = 0; i < markers.Count; i++)
             {
-                bool on = i < points.Count;
+                bool on = i < count;
                 markers[i].SetActive(on);
                 if (!on) continue;
-                w.TrySampleHeight01(points[i].x, points[i].y, out float h01);
-                var pos = new Vector3(points[i].x, h01 * s.maxHeight + 2f, points[i].y);
+                Vector2 xz = preview[i];
+                w.TrySampleHeight01(xz.x, xz.y, out float h01);
+                var pos = new Vector3(xz.x, h01 * s.maxHeight + 2f, xz.y);
                 float d = Camera.main != null ? Vector3.Distance(Camera.main.transform.position, pos) : 100f;
+                float size = Mathf.Max(1.5f, d * 0.012f);
+                if (editMode && i == selIndex) size *= 1.7f;        // the selected point is bigger
                 markers[i].transform.position = pos;
-                markers[i].transform.localScale = Vector3.one * Mathf.Max(1.5f, d * 0.012f);
+                markers[i].transform.localScale = Vector3.one * size;
             }
         }
     }

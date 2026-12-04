@@ -30,7 +30,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
         }
     }
 
-    /// Lets the road builder ask "is there water here?" so it can decide to place a bridge.
+    /// Lets the road builder ask "is there water here?" so it can decide to place a bridge,
+    /// and lets a new river notice an existing river / lake so it can end there instead of crossing it.
     public static class WaterRegistry
     {
         static readonly List<LakeData> lakes = new();
