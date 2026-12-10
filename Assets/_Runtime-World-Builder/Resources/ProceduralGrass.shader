@@ -44,7 +44,8 @@ Shader "RuntimeWorldBuilder/ProceduralGrass"
         StructuredBuffer<GrassInstance> _Instances;
 
         // set by ProceduralGrass.cs (global so every pass sees it)
-        float4 _GrassFade;        // x fade start, y fade end (draw distance), z width boost at far distance
+        float4 _GrassFade;        // x fade-out start, y fade-out end (layer range), z width boost at far distance
+        float4 _GrassFadeIn;      // x fade-in start, y fade-in end (0,0 = no fade-in; used by the far LOD layer)
 
         // interaction (player / GrassInteractor + trampled trail), set by ProceduralGrass.cs
         #define MAX_PUSH 16
@@ -106,6 +107,7 @@ Shader "RuntimeWorldBuilder/ProceduralGrass"
             // distance fade: blades sink into the ground and get wider (so fewer far blades still cover)
             float dist = distance(root.xz, _WorldSpaceCameraPos.xz);
             float fade = 1.0 - smoothstep(_GrassFade.x, _GrassFade.y, dist);
+            if (_GrassFadeIn.y > 0.0) fade *= smoothstep(_GrassFadeIn.x, _GrassFadeIn.y, dist);
             float widen = lerp(1.0, _GrassFade.z, saturate(dist / max(_GrassFade.y, 1e-3)));
 
             float3 p = v.positionOS;

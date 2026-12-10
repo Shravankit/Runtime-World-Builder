@@ -49,6 +49,18 @@ namespace RuntimeWorldBuilder.Runtime.World
         [Tooltip("Empty = Camera.main")]
         public Camera targetCamera;
 
+        [Header("Far grass (cheap LOD out to the horizon)")]
+        [Tooltip("Second, much cheaper grass layer beyond Draw Distance: big sparse tiles, 1-triangle blades, no shadows")]
+        public bool farGrass = true;
+        public float farDrawDistance = 600f;
+        [Tooltip("Blade clusters per square metre in the far layer (near the start of it)")]
+        [Range(0.05f, 3f)] public float farLayerDensity = 0.6f;
+        [Tooltip("Fraction of far blades still drawn at Far Draw Distance")]
+        [Range(0.05f, 1f)] public float farEndDensity = 0.3f;
+        [Tooltip("Far blades are this much wider so sparse grass still reads as a field")]
+        [Range(1f, 8f)] public float farLayerWidthBoost = 3.5f;
+        public float farTileSize = 64f;
+
         [Header("Interaction")]
         [Tooltip("Walking preview player pushes and tramples grass")]
         public bool playerInteraction = true;
@@ -78,8 +90,20 @@ namespace RuntimeWorldBuilder.Runtime.World
             }
         }
 
+        /// One LOD ring of grass: its own tile grid, cluster mesh, density and fade band.
+        sealed class Layer
+        {
+            public string name;
+            public float tileSize, density, range, fadeOutStart, fadeInStart, fadeInEnd, lodStart, endDensity, widen;
+            public bool shadows;
+            public int salt;
+            public Mesh mesh;
+            public readonly Dictionary<Vector2Int, Tile> tiles = new();
+        }
+
         static readonly int InstancesId = Shader.PropertyToID("_Instances");
         static readonly int FadeId = Shader.PropertyToID("_GrassFade");
+        static readonly int FadeInId = Shader.PropertyToID("_GrassFadeIn");
         static readonly HashSet<ProceduralGrass> active = new();
 
         const int MaxPush = 16;   // must match MAX_PUSH in the shader
@@ -93,17 +117,17 @@ namespace RuntimeWorldBuilder.Runtime.World
         readonly List<Print> trail = new();
         readonly Dictionary<int, Vector3> lastPrint = new();
 
-        readonly Dictionary<Vector2Int, Tile> tiles = new();
+        readonly Layer near = new() { name = "near", salt = 0 };
+        readonly Layer far = new() { name = "far", salt = 0x2c1b3c6d };
         readonly List<Vector2Int> buildQueue = new();
         readonly List<Vector2Int> scratchKeys = new();
         readonly List<Inst> scratch = new();
         readonly uint[] argsData = new uint[5];
         readonly Plane[] frustum = new Plane[6];
-        Mesh mesh;
         Material runtimeMaterial;
         int terrainSignature, clearingSignature;
         string settingsSignature;
-        float builtTileSize;
+        float builtTileSize, builtFarTileSize;
 
         // ------------------------------------------------------------------ bootstrap
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -142,14 +166,18 @@ namespace RuntimeWorldBuilder.Runtime.World
 
         void OnDestroy()
         {
-            if (mesh != null) Destroy(mesh);
+            if (near.mesh != null) Destroy(near.mesh);
+            if (far.mesh != null) Destroy(far.mesh);
             if (runtimeMaterial != null) Destroy(runtimeMaterial);
         }
 
         void OnValidate()
         {
             // inspector tweaks while playing: rebuild everything
-            if (Application.isPlaying && mesh != null) { Destroy(mesh); mesh = null; MarkAll(); }
+            if (!Application.isPlaying) return;
+            if (near.mesh != null) { Destroy(near.mesh); near.mesh = null; }
+            if (far.mesh != null) { Destroy(far.mesh); far.mesh = null; }
+            MarkAll();
         }
 
         // ------------------------------------------------------------------ change tracking
@@ -170,16 +198,24 @@ namespace RuntimeWorldBuilder.Runtime.World
 
         void MarkArea(Rect a)
         {
-            int x0 = Mathf.FloorToInt(a.xMin / tileSize), x1 = Mathf.FloorToInt(a.xMax / tileSize);
-            int z0 = Mathf.FloorToInt(a.yMin / tileSize), z1 = Mathf.FloorToInt(a.yMax / tileSize);
+            MarkArea(near, a);
+            MarkArea(far, a);
+        }
+
+        static void MarkArea(Layer L, Rect a)
+        {
+            if (L.tileSize <= 0f) return;
+            int x0 = Mathf.FloorToInt(a.xMin / L.tileSize), x1 = Mathf.FloorToInt(a.xMax / L.tileSize);
+            int z0 = Mathf.FloorToInt(a.yMin / L.tileSize), z1 = Mathf.FloorToInt(a.yMax / L.tileSize);
             for (int z = z0; z <= z1; z++)
                 for (int x = x0; x <= x1; x++)
-                    if (tiles.TryGetValue(new Vector2Int(x, z), out var tile)) tile.dirty = true;
+                    if (L.tiles.TryGetValue(new Vector2Int(x, z), out var tile)) tile.dirty = true;
         }
 
         void MarkAll()
         {
-            foreach (var t in tiles.Values) t.dirty = true;
+            foreach (var t in near.tiles.Values) t.dirty = true;
+            foreach (var t in far.tiles.Values) t.dirty = true;
         }
 
         void DetectGlobalChanges()
@@ -193,9 +229,10 @@ namespace RuntimeWorldBuilder.Runtime.World
             int cs = VegetationClearings.Signature();
             if (cs != clearingSignature) { clearingSignature = cs; MarkAll(); }
 
-            if (!Mathf.Approximately(tileSize, builtTileSize)) { builtTileSize = tileSize = Mathf.Max(4f, tileSize); ReleaseAll(); }
+            if (!Mathf.Approximately(tileSize, builtTileSize)) { builtTileSize = tileSize = Mathf.Max(4f, tileSize); Release(near); }
+            if (!Mathf.Approximately(farTileSize, builtFarTileSize)) { builtFarTileSize = farTileSize = Mathf.Max(16f, farTileSize); Release(far); }
 
-            string ss = $"{density}|{minLayerWeight}|{maxSlope}|{patchSize}|{patchiness}|{heightRange}|{widthRange}|{string.Join(",", grassLayers ?? new int[0])}";
+            string ss = $"{density}|{farLayerDensity}|{minLayerWeight}|{maxSlope}|{patchSize}|{patchiness}|{heightRange}|{widthRange}|{string.Join(",", grassLayers ?? new int[0])}";
             if (ss != settingsSignature) { settingsSignature = ss; MarkAll(); }
         }
 
@@ -209,59 +246,105 @@ namespace RuntimeWorldBuilder.Runtime.World
             DetectGlobalChanges();
 
             Vector3 cp = cam.transform.position;
-            float range = drawDistance;
-            int r = Mathf.CeilToInt(range / tileSize);
-            var ct = new Vector2Int(Mathf.FloorToInt(cp.x / tileSize), Mathf.FloorToInt(cp.z / tileSize));
+            ConfigureLayers();
+            UpdateInteraction();
+            GeometryUtility.CalculateFrustumPlanes(cam, frustum);
+
+            int budget = tilesBuiltPerFrame;
+            budget -= UpdateLayer(near, cp, budget);
+            if (farGrass) UpdateLayer(far, cp, Mathf.Max(1, budget));
+            else if (far.tiles.Count > 0) Release(far);
+        }
+
+        /// Near layer: full detail up to drawDistance, fading out over its last 30%.
+        /// Far layer: fades in across that same band, so the hand-off has no visible line, then thins out to farDrawDistance.
+        void ConfigureLayers()
+        {
+            float d = Mathf.Max(10f, drawDistance);
+            near.tileSize = tileSize; near.density = density; near.range = d;
+            near.fadeOutStart = d * 0.7f; near.fadeInStart = near.fadeInEnd = 0f;
+            near.lodStart = d * 0.2f; near.endDensity = farDensity; near.widen = farWidthBoost;
+            near.shadows = castShadows;
+
+            float fr = Mathf.Max(farDrawDistance, d + farTileSize);
+            far.tileSize = farTileSize; far.density = farLayerDensity; far.range = fr;
+            far.fadeInStart = d * 0.6f; far.fadeInEnd = d;
+            far.fadeOutStart = Mathf.Lerp(d, fr, 0.85f);
+            far.lodStart = d; far.endDensity = farEndDensity; far.widen = farLayerWidthBoost;
+            far.shadows = false;
+        }
+
+        /// Builds missing/dirty tiles (nearest first, within budget), frees far-away ones and draws the visible ones.
+        /// Returns the number of tiles built.
+        int UpdateLayer(Layer L, Vector3 cp, int budget)
+        {
+            float ts = L.tileSize, range = L.range;
+            int r = Mathf.CeilToInt(range / ts);
+            var ct = new Vector2Int(Mathf.FloorToInt(cp.x / ts), Mathf.FloorToInt(cp.z / ts));
 
             // drop tiles far behind the draw range
             scratchKeys.Clear();
-            foreach (var kv in tiles)
-                if (TileDistance(kv.Key, cp) > range + tileSize * 2f) scratchKeys.Add(kv.Key);
-            foreach (var k in scratchKeys) { tiles[k].Release(); tiles.Remove(k); }
+            foreach (var kv in L.tiles)
+                if (TileDistance(kv.Key, ts, cp) > range + ts * 2f) scratchKeys.Add(kv.Key);
+            foreach (var k in scratchKeys) { L.tiles[k].Release(); L.tiles.Remove(k); }
 
-            // queue missing / dirty tiles, nearest first
+            // queue missing / dirty tiles that can show up, nearest first
             buildQueue.Clear();
             for (int z = ct.y - r; z <= ct.y + r; z++)
                 for (int x = ct.x - r; x <= ct.x + r; x++)
                 {
                     var key = new Vector2Int(x, z);
-                    if (TileDistance(key, cp) > range) continue;
-                    if (!tiles.TryGetValue(key, out var t) || t.dirty) buildQueue.Add(key);
+                    if (!InBand(L, key, cp)) continue;
+                    if (!L.tiles.TryGetValue(key, out var t) || t.dirty) buildQueue.Add(key);
                 }
-            buildQueue.Sort((a, b) => TileDistance(a, cp).CompareTo(TileDistance(b, cp)));
-            for (int i = 0; i < buildQueue.Count && i < tilesBuiltPerFrame; i++) BuildTile(buildQueue[i]);
-
-            UpdateInteraction();
+            buildQueue.Sort((a, b) => TileDistance(a, ts, cp).CompareTo(TileDistance(b, ts, cp)));
+            int built = 0;
+            for (int i = 0; i < buildQueue.Count && built < budget; i++, built++) BuildTile(L, buildQueue[i]);
 
             // draw
-            Shader.SetGlobalVector(FadeId, new Vector4(range * 0.7f, range, farWidthBoost, 0));
-            GeometryUtility.CalculateFrustumPlanes(cam, frustum);
-            var shadows = castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
-            float lodStart = range * 0.2f;
+            if (L.mesh == null) return built;
+            var fade = new Vector4(L.fadeOutStart, range, L.widen, 0f);
+            var fadeIn = new Vector4(L.fadeInStart, L.fadeInEnd, 0f, 0f);
+            var shadows = L.shadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            float lodSpan = Mathf.Max(1f, range - L.lodStart);
 
-            foreach (var kv in tiles)
+            foreach (var kv in L.tiles)
             {
                 var t = kv.Value;
                 if (t.count == 0 || t.instances == null) continue;
-                float d = TileDistance(kv.Key, cp);
-                if (d > range || !GeometryUtility.TestPlanesAABB(frustum, t.bounds)) continue;
+                if (!InBand(L, kv.Key, cp) || !GeometryUtility.TestPlanesAABB(frustum, t.bounds)) continue;
 
                 // instances are shuffled, so drawing a prefix thins the tile evenly
-                float lod = Mathf.Lerp(1f, farDensity, Mathf.Clamp01((d - lodStart) / (range - lodStart)));
+                float d = TileDistance(kv.Key, ts, cp);
+                float lod = Mathf.Lerp(1f, L.endDensity, Mathf.Clamp01((d - L.lodStart) / lodSpan));
                 int n = Mathf.Clamp(Mathf.CeilToInt(t.count * lod), 1, t.count);
                 if (n != t.drawn)
                 {
-                    argsData[0] = mesh.GetIndexCount(0);
+                    argsData[0] = L.mesh.GetIndexCount(0);
                     argsData[1] = (uint)n;
-                    argsData[2] = mesh.GetIndexStart(0);
-                    argsData[3] = mesh.GetBaseVertex(0);
+                    argsData[2] = L.mesh.GetIndexStart(0);
+                    argsData[3] = L.mesh.GetBaseVertex(0);
                     argsData[4] = 0;
                     t.args.SetData(argsData);
                     t.drawn = n;
                 }
-                Graphics.DrawMeshInstancedIndirect(mesh, 0, runtimeMaterial, t.bounds, t.args, 0, t.mpb,
+                t.mpb.SetVector(FadeId, fade);
+                t.mpb.SetVector(FadeInId, fadeIn);
+                Graphics.DrawMeshInstancedIndirect(L.mesh, 0, runtimeMaterial, t.bounds, t.args, 0, t.mpb,
                     shadows, receiveShadows, gameObject.layer);
             }
+            return built;
+        }
+
+        /// Tile overlaps the layer's distance band (closest point inside range, farthest point past the fade-in start).
+        static bool InBand(Layer L, Vector2Int k, Vector3 cp)
+        {
+            if (TileDistance(k, L.tileSize, cp) > L.range) return false;
+            if (L.fadeInStart <= 0f) return true;
+            float x0 = k.x * L.tileSize, z0 = k.y * L.tileSize;
+            float dx = Mathf.Max(Mathf.Abs(cp.x - x0), Mathf.Abs(cp.x - (x0 + L.tileSize)));
+            float dz = Mathf.Max(Mathf.Abs(cp.z - z0), Mathf.Abs(cp.z - (z0 + L.tileSize)));
+            return dx * dx + dz * dz > L.fadeInStart * L.fadeInStart;
         }
 
         // ------------------------------------------------------------------ interaction
@@ -304,7 +387,7 @@ namespace RuntimeWorldBuilder.Runtime.World
             Shader.SetGlobalFloat(PushStrengthId, pushStrength);
         }
 
-        float TileDistance(Vector2Int k, Vector3 cp)
+        static float TileDistance(Vector2Int k, float tileSize, Vector3 cp)
         {
             // distance from camera (XZ) to the closest point of the tile
             float x0 = k.x * tileSize, z0 = k.y * tileSize;
@@ -331,26 +414,34 @@ namespace RuntimeWorldBuilder.Runtime.World
                     runtimeMaterial = new Material(shader);
                 }
             }
-            if (mesh == null) { mesh = BuildClusterMesh(); MarkAll(); }
+            if (near.mesh == null) { near.mesh = BuildClusterMesh(bladesPerCluster, segments, 1234); MarkAll(); }
+            if (far.mesh == null) { far.mesh = BuildClusterMesh(3, 1, 4321); MarkAll(); }   // 1 triangle per blade
             return true;
         }
 
         void ReleaseAll()
         {
-            foreach (var t in tiles.Values) t.Release();
-            tiles.Clear();
+            Release(near);
+            Release(far);
+        }
+
+        static void Release(Layer L)
+        {
+            foreach (var t in L.tiles.Values) t.Release();
+            L.tiles.Clear();
         }
 
         // ------------------------------------------------------------------ tile generation
-        void BuildTile(Vector2Int key)
+        void BuildTile(Layer L, Vector2Int key)
         {
-            if (!tiles.TryGetValue(key, out var tile)) tiles[key] = tile = new Tile { mpb = new MaterialPropertyBlock() };
+            float tileSize = L.tileSize;
+            if (!L.tiles.TryGetValue(key, out var tile)) L.tiles[key] = tile = new Tile { mpb = new MaterialPropertyBlock() };
             tile.dirty = false;
 
             scratch.Clear();
             float x0 = key.x * tileSize, z0 = key.y * tileSize;
             var rect = new Rect(x0, z0, tileSize, tileSize);
-            var rng = new System.Random(unchecked(key.x * 73856093 ^ key.y * 19349663 ^ 0x5bd1e995));
+            var rng = new System.Random(unchecked(key.x * 73856093 ^ key.y * 19349663 ^ 0x5bd1e995 ^ L.salt));
 
             foreach (var terrain in Terrain.activeTerrains)
             {
@@ -362,7 +453,7 @@ namespace RuntimeWorldBuilder.Runtime.World
                 var part = Rect.MinMaxRect(Mathf.Max(rect.xMin, tr.xMin), Mathf.Max(rect.yMin, tr.yMin),
                                            Mathf.Min(rect.xMax, tr.xMax), Mathf.Min(rect.yMax, tr.yMax));
                 if (part.width <= 0f || part.height <= 0f) continue;
-                Generate(terrain, td, to, size, part, rng);
+                Generate(terrain, td, to, size, part, rng, L.density);
             }
 
             // Fisher-Yates shuffle so any prefix is an even sample (distance LOD draws a prefix)
@@ -389,7 +480,7 @@ namespace RuntimeWorldBuilder.Runtime.World
             tile.mpb.SetBuffer(InstancesId, tile.instances);
         }
 
-        void Generate(Terrain terrain, TerrainData td, Vector3 to, Vector3 size, Rect part, System.Random rng)
+        void Generate(Terrain terrain, TerrainData td, Vector3 to, Vector3 size, Rect part, System.Random rng, float density)
         {
             // alphamap sub-block covering this part of the tile
             int aRes = td.alphamapResolution, layers = td.alphamapLayers;
@@ -463,9 +554,9 @@ namespace RuntimeWorldBuilder.Runtime.World
         }
 
         // ------------------------------------------------------------------ cluster mesh
-        Mesh BuildClusterMesh()
+        Mesh BuildClusterMesh(int bladesPerCluster, int segments, int seed)
         {
-            var rng = new System.Random(1234);
+            var rng = new System.Random(seed);
             var verts = new List<Vector3>();
             var normals = new List<Vector3>();
             var uvs = new List<Vector2>();
