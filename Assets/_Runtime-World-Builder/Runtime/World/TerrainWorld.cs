@@ -332,6 +332,10 @@ namespace RuntimeWorldBuilder.Runtime.World
 
         public bool HasPendingPaint => pendingPaint.Count > 0 || pendingVeg.Count > 0 || vegJob != null;
 
+        public int PendingPaintCount => pendingPaint.Count;
+        public int PendingVegetationCount => pendingVeg.Count + (vegJob != null ? 1 : 0);
+        public int ChunkCount => chunks.Count;
+
         public int PendingWorkCount => pendingPaint.Count + pendingVeg.Count + (vegJob != null ? 1 : 0);
 
         /// Call every frame. Paints queued regions, then (once painting is done) fills vegetation

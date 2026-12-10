@@ -93,7 +93,7 @@ LightmapSettings:
     m_ExportTrainingData: 0
     m_TrainingDataDestination: TrainingData
     m_LightProbeSampleCountMultiplier: 4
-  m_LightingDataAsset: {fileID: 20201, guid: 0000000000000000f000000000000000, type: 0}
+  m_LightingDataAsset: {fileID: 112000000, guid: 8ffce5be4ae99fa4ba34f8062ed93617, type: 2}
   m_LightingSettings: {fileID: 0}
 --- !u!196 &4
 NavMeshSettings:
@@ -130,6 +130,7 @@ GameObject:
   - component: {fileID: 124177040}
   - component: {fileID: 124177039}
   - component: {fileID: 124177041}
+  - component: {fileID: 124177042}
   m_Layer: 5
   m_Name: UIDocument
   m_TagString: Untagged
@@ -184,75 +185,109 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   uiDocument: {fileID: 124177039}
-  libraryItems:
-  - Category: 0
-    Name: Alpine Peak
-    AssetPath: Heightmaps/AlpinePeak
-    SnapToGround: 1
-    Thumbnail: {fileID: 0}
-  - Category: 0
-    Name: Canyon Ridge
-    AssetPath: Heightmaps/CanyonRidge
-    SnapToGround: 1
-    Thumbnail: {fileID: 0}
-  - Category: 1
-    Name: Dirt Road
-    AssetPath: Roads/DirtRoad
-    SnapToGround: 1
-    Thumbnail: {fileID: 0}
-  - Category: 1
-    Name: Cobble Road
-    AssetPath: Roads/CobbleRoad
-    SnapToGround: 1
-    Thumbnail: {fileID: 0}
-  - Category: 2
-    Name: River Path
-    AssetPath: Water/RiverPath
-    SnapToGround: 1
-    Thumbnail: {fileID: 0}
-  - Category: 3
-    Name: Oak Tree
-    AssetPath: Trees/OakTree
-    SnapToGround: 1
-    Thumbnail: {fileID: 0}
-  - Category: 3
-    Name: Pine Tree
-    AssetPath: Trees/PineTree
-    SnapToGround: 1
-    Thumbnail: {fileID: 0}
-  - Category: 4
-    Name: Meadow Grass
-    AssetPath: Grass/MeadowGrass
-    SnapToGround: 1
-    Thumbnail: {fileID: 0}
-  - Category: 5
-    Name: Mossy Rock
-    AssetPath: Rocks/MossyRock
-    SnapToGround: 1
-    Thumbnail: {fileID: 0}
-  - Category: 6
-    Name: Granite Tex
-    AssetPath: Textures/Granite
-    SnapToGround: 1
-    Thumbnail: {fileID: 0}
-  - Category: 7
-    Name: Timber Cabin
-    AssetPath: Buildings/TimberCabin
-    SnapToGround: 1
-    Thumbnail: {fileID: 0}
-  paintLayers:
-  - Name: Alpine grass
-    Color: {r: 0.36, g: 0.56, b: 0.26, a: 1}
-    Coverage: 0.64
-    IsBase: 1
-  - Name: Granite rock
-    Color: {r: 0.55, g: 0.55, b: 0.58, a: 1}
-    Coverage: 0.28
-    IsBase: 0
-  - Name: Riverbed gravel
-    Color: {r: 0.62, g: 0.56, b: 0.45, a: 1}
-    Coverage: 0.08
-    IsBase: 0
+  startTool: 12
+--- !u!114 &124177042
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 124177038}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4a4b508415830094d8157daef85395f6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  uiDocument: {fileID: 124177039}
+  loadBudgetMs: 30
+  maxWaitSeconds: 120
+  showOnWorldChange: 1
+  backdropOpacity: 0.55
+--- !u!1 &818996424
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 818996426}
+  - component: {fileID: 818996425}
+  - component: {fileID: 818996427}
+  m_Layer: 0
+  m_Name: DrawCallOptimizer
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &818996425
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 818996424}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c0ed4a4449a07ca42918fcf8636b8a3d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  terrainMaterial: {fileID: 2100000, guid: 336cb940f3d111d4e8e2007cd62dc2a1, type: 2}
+  keepShaders:
+  - {fileID: 4800000, guid: 69c1f799e772cb6438f56c23efccb782, type: 3}
+  - {fileID: 4800000, guid: d8a05a21d4e3dd24d9d02b366743498e, type: 3}
+  - {fileID: 4800000, guid: 933532a4fcc9baf4fa0491de14d08ed7, type: 3}
+  - {fileID: 10753, guid: 0000000000000000f000000000000000, type: 0}
+  - {fileID: 4800000, guid: e507fdfead5ca47e8b9a768b51c291a1, type: 3}
+  - {fileID: 4800000, guid: f6783ab646d374f94b199774402a5144, type: 3}
+  - {fileID: 4800000, guid: 29868e73b638e48ca99a19ea58c48d90, type: 3}
+  - {fileID: 4800000, guid: 99134b1f0c27d54469a840832a28fadf, type: 3}
+  terrainInstancing: 0
+  pixelError: 8
+  basemapDistance: 400
+  maxDetailDistance: 120
+  maxTreeBillboardDistance: 80
+  maxTreeDistance: 1500
+  featureRootNames:
+  - RoadsAndWater
+  settleSeconds: 1
+  scanInterval: 0.5
+  debugKeys: 1
+--- !u!4 &818996426
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 818996424}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &818996427
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 818996424}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bd4ee2bce0687bb4995eefc819d41eb3, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  skyColor: {r: 0.55, g: 0.66, b: 0.8, a: 1}
+  equatorColor: {r: 0.48, g: 0.5, b: 0.48, a: 1}
+  groundColor: {r: 0.26, g: 0.24, b: 0.2, a: 1}
+  ambientIntensity: 1
+  sun: {fileID: 1709103532}
+  sunIntensity: 1.3
+  reflectionIntensity: 0.6
 --- !u!1 &1206677149
 GameObject:
   m_ObjectHideFlags: 0
@@ -364,6 +399,9 @@ MonoBehaviour:
   orbitSpeed: 3
   keyOrbitSpeed: 90
   pitchLimits: {x: 5, y: 89}
+  lookSpeed: 2.5
+  flySpeed: 60
+  fastMultiplier: 4
   panSpeed: 1
   zoomSpeed: 0.12
   minDistance: 20
@@ -661,12 +699,35 @@ MonoBehaviour:
     maxGrade: 0.12
     bridgeClearance: 3
     deckThickness: 0.8
+    sideSlope: 3
+    cutSlope: 2.5
+    verge: 1.5
+    maxCutDepth: 2
+    maxFillHeight: 1.5
+    crestRounding: 3
+    toeRounding: 1.5
+    maxBankAngle: 33
+    followTerrain: 1
+    slopeAvoidance: 1
+    minCurveRadius: 25
+    crown: 0.02
+    maxBanking: 0.06
+    surfaceThickness: 0.12
+    treeClearance: 2.5
   riverWidth: 12
   riverDepth: 3
   lakeRadius: 45
   lakeDepth: 8
   pondRadius: 12
   pondDepth: 2
+  extendSnapDistance: 12
+  editModeKey: 101
+  editModeButtons:
+  - btn-spline-edit
+  - btn-water-edit-points
+  drawModeButtons:
+  - btn-spline-draw
+  - btn-water-draw-spline
   shapeRadius: 80
   raiseMetersPerSecond: 25
   erosionTalusDegrees: 30
@@ -770,3 +831,4 @@ SceneRoots:
   - {fileID: 1709103533}
   - {fileID: 2064476714}
   - {fileID: 124177040}
+  - {fileID: 818996426}

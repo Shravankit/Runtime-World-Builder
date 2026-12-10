@@ -1,0 +1,533 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+using RuntimeWorldBuilder.Runtime.Features;
+
+namespace RuntimeWorldBuilder.Runtime.World
+{
+    /// GPU-instanced procedural grass around the camera.
+    /// Grass grows where the painted terrain splat layer(s) in <see cref="grassLayers"/> are strong, on gentle slopes,
+    /// and outside road/river clearings. The world is split into square tiles; tiles near the camera are generated
+    /// on demand from the live terrain (height, normal, alphamap) and drawn with one indirect draw each.
+    /// Terrain edits (heights or painting) rebuild only the tiles they touch.
+    ///
+    /// Created automatically at runtime if the scene has none (see Bootstrap); add it to a GameObject to tune it.
+    [DefaultExecutionOrder(1000)]
+    public class ProceduralGrass : MonoBehaviour
+    {
+        [Header("Material (empty = default ProceduralGrass shader)")]
+        public Material material;
+
+        [Header("Where grass grows")]
+        [Tooltip("Terrain layer indices that grow grass (0 = Grass in TerrainBiomeSettings)")]
+        public int[] grassLayers = { 0 };
+        [Range(0f, 1f)] public float minLayerWeight = 0.35f;
+        [Range(0f, 90f)] public float maxSlope = 40f;
+        [Tooltip("Blade clusters per square metre near the camera")]
+        [Range(0.5f, 30f)] public float density = 8f;
+        [Tooltip("Size of grass patches in metres")]
+        public float patchSize = 18f;
+        [Range(0f, 1f)] public float patchiness = 0.4f;
+
+        [Header("Blade shape")]
+        public Vector2 heightRange = new(0.35f, 0.8f);
+        public Vector2 widthRange = new(0.8f, 1.25f);
+        [Range(1, 6)] public int bladesPerCluster = 4;
+        [Range(1, 8)] public int segments = 4;
+        public float bladeWidth = 0.06f;
+
+        [Header("Rendering")]
+        public float drawDistance = 110f;
+        [Tooltip("Fraction of blades still drawn at the draw distance")]
+        [Range(0.05f, 1f)] public float farDensity = 0.15f;
+        [Tooltip("Blades get this much wider far away so thinner grass still covers the ground")]
+        [Range(1f, 4f)] public float farWidthBoost = 2.2f;
+        public float tileSize = 16f;
+        [Range(1, 32)] public int tilesBuiltPerFrame = 6;
+        public bool castShadows;
+        public bool receiveShadows = true;
+        [Tooltip("Empty = Camera.main")]
+        public Camera targetCamera;
+
+        [Header("Interaction")]
+        [Tooltip("Walking preview player pushes and tramples grass")]
+        public bool playerInteraction = true;
+        public float playerRadius = 0.7f;
+        [Range(0f, 1.5f)] public float pushStrength = 1f;
+        [Tooltip("Metres between footprints in the trampled trail")]
+        public float trailSpacing = 0.45f;
+        [Tooltip("Seconds for trampled grass to spring back")]
+        public float recoverTime = 6f;
+
+        // ------------------------------------------------------------------
+        const int Stride = sizeof(float) * 12;   // 3 x float4, must match GrassInstance in the shader
+
+        struct Inst { public Vector4 posYaw, normalHeight, extra; }
+
+        sealed class Tile
+        {
+            public ComputeBuffer instances, args;
+            public int count, drawn = -1;
+            public Bounds bounds;
+            public bool dirty;
+            public MaterialPropertyBlock mpb;
+            public void Release()
+            {
+                instances?.Release(); args?.Release();
+                instances = args = null;
+            }
+        }
+
+        static readonly int InstancesId = Shader.PropertyToID("_Instances");
+        static readonly int FadeId = Shader.PropertyToID("_GrassFade");
+        static readonly HashSet<ProceduralGrass> active = new();
+
+        const int MaxPush = 16;   // must match MAX_PUSH in the shader
+        static readonly int PushPosId = Shader.PropertyToID("_GrassPushPos");
+        static readonly int PushWeightId = Shader.PropertyToID("_GrassPushWeight");
+        static readonly int PushCountId = Shader.PropertyToID("_GrassPushCount");
+        static readonly int PushStrengthId = Shader.PropertyToID("_GrassPushStrength");
+        struct Print { public Vector3 pos; public float radius, time; }
+        readonly Vector4[] pushPos = new Vector4[MaxPush];
+        readonly Vector4[] pushWeight = new Vector4[MaxPush];
+        readonly List<Print> trail = new();
+        readonly Dictionary<int, Vector3> lastPrint = new();
+
+        readonly Dictionary<Vector2Int, Tile> tiles = new();
+        readonly List<Vector2Int> buildQueue = new();
+        readonly List<Vector2Int> scratchKeys = new();
+        readonly List<Inst> scratch = new();
+        readonly uint[] argsData = new uint[5];
+        readonly Plane[] frustum = new Plane[6];
+        Mesh mesh;
+        Material runtimeMaterial;
+        int terrainSignature, clearingSignature;
+        string settingsSignature;
+        float builtTileSize;
+
+        // ------------------------------------------------------------------ bootstrap
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Bootstrap()
+        {
+            if (FindAnyObjectByType<ProceduralGrass>() != null) return;
+            new GameObject("Procedural Grass").AddComponent<ProceduralGrass>();
+        }
+
+        /// Rebuild every grass tile (call after changes the terrain callbacks don't see).
+        public static void InvalidateAll()
+        {
+            foreach (var g in active) g.MarkAll();
+        }
+
+        /// Rebuild grass tiles overlapping a world-space XZ rectangle.
+        public static void InvalidateArea(Rect worldXZ)
+        {
+            foreach (var g in active) g.MarkArea(worldXZ);
+        }
+
+        void OnEnable()
+        {
+            active.Add(this);
+            TerrainCallbacks.heightmapChanged += OnHeightmapChanged;
+            TerrainCallbacks.textureChanged += OnTextureChanged;
+        }
+
+        void OnDisable()
+        {
+            active.Remove(this);
+            TerrainCallbacks.heightmapChanged -= OnHeightmapChanged;
+            TerrainCallbacks.textureChanged -= OnTextureChanged;
+            ReleaseAll();
+        }
+
+        void OnDestroy()
+        {
+            if (mesh != null) Destroy(mesh);
+            if (runtimeMaterial != null) Destroy(runtimeMaterial);
+        }
+
+        void OnValidate()
+        {
+            // inspector tweaks while playing: rebuild everything
+            if (Application.isPlaying && mesh != null) { Destroy(mesh); mesh = null; MarkAll(); }
+        }
+
+        // ------------------------------------------------------------------ change tracking
+        void OnHeightmapChanged(Terrain t, RectInt r, bool synched) =>
+            MarkTexels(t, r, t.terrainData.heightmapResolution - 1);
+
+        void OnTextureChanged(Terrain t, string name, RectInt r, bool synched) =>
+            MarkTexels(t, r, t.terrainData.alphamapResolution);
+
+        void MarkTexels(Terrain t, RectInt r, int res)
+        {
+            if (t == null || res <= 0) return;
+            Vector3 size = t.terrainData.size, o = t.GetPosition();
+            float sx = size.x / res, sz = size.z / res;
+            MarkArea(Rect.MinMaxRect(o.x + (r.xMin - 1) * sx, o.z + (r.yMin - 1) * sz,
+                                     o.x + (r.xMax + 1) * sx, o.z + (r.yMax + 1) * sz));
+        }
+
+        void MarkArea(Rect a)
+        {
+            int x0 = Mathf.FloorToInt(a.xMin / tileSize), x1 = Mathf.FloorToInt(a.xMax / tileSize);
+            int z0 = Mathf.FloorToInt(a.yMin / tileSize), z1 = Mathf.FloorToInt(a.yMax / tileSize);
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                    if (tiles.TryGetValue(new Vector2Int(x, z), out var tile)) tile.dirty = true;
+        }
+
+        void MarkAll()
+        {
+            foreach (var t in tiles.Values) t.dirty = true;
+        }
+
+        void DetectGlobalChanges()
+        {
+            // terrains appearing/disappearing (world extended or rebuilt)
+            int sig = 17;
+            foreach (var t in Terrain.activeTerrains)
+                if (t != null) sig = sig * 31 + t.GetInstanceID();
+            if (sig != terrainSignature) { terrainSignature = sig; MarkAll(); }
+
+            int cs = VegetationClearings.Signature();
+            if (cs != clearingSignature) { clearingSignature = cs; MarkAll(); }
+
+            if (!Mathf.Approximately(tileSize, builtTileSize)) { builtTileSize = tileSize = Mathf.Max(4f, tileSize); ReleaseAll(); }
+
+            string ss = $"{density}|{minLayerWeight}|{maxSlope}|{patchSize}|{patchiness}|{heightRange}|{widthRange}|{string.Join(",", grassLayers ?? new int[0])}";
+            if (ss != settingsSignature) { settingsSignature = ss; MarkAll(); }
+        }
+
+        // ------------------------------------------------------------------ per frame
+        void LateUpdate()
+        {
+            var cam = targetCamera != null ? targetCamera : Camera.main;
+            if (cam == null || Terrain.activeTerrains.Length == 0) return;
+            if (!EnsureResources()) return;
+
+            DetectGlobalChanges();
+
+            Vector3 cp = cam.transform.position;
+            float range = drawDistance;
+            int r = Mathf.CeilToInt(range / tileSize);
+            var ct = new Vector2Int(Mathf.FloorToInt(cp.x / tileSize), Mathf.FloorToInt(cp.z / tileSize));
+
+            // drop tiles far behind the draw range
+            scratchKeys.Clear();
+            foreach (var kv in tiles)
+                if (TileDistance(kv.Key, cp) > range + tileSize * 2f) scratchKeys.Add(kv.Key);
+            foreach (var k in scratchKeys) { tiles[k].Release(); tiles.Remove(k); }
+
+            // queue missing / dirty tiles, nearest first
+            buildQueue.Clear();
+            for (int z = ct.y - r; z <= ct.y + r; z++)
+                for (int x = ct.x - r; x <= ct.x + r; x++)
+                {
+                    var key = new Vector2Int(x, z);
+                    if (TileDistance(key, cp) > range) continue;
+                    if (!tiles.TryGetValue(key, out var t) || t.dirty) buildQueue.Add(key);
+                }
+            buildQueue.Sort((a, b) => TileDistance(a, cp).CompareTo(TileDistance(b, cp)));
+            for (int i = 0; i < buildQueue.Count && i < tilesBuiltPerFrame; i++) BuildTile(buildQueue[i]);
+
+            UpdateInteraction();
+
+            // draw
+            Shader.SetGlobalVector(FadeId, new Vector4(range * 0.7f, range, farWidthBoost, 0));
+            GeometryUtility.CalculateFrustumPlanes(cam, frustum);
+            var shadows = castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            float lodStart = range * 0.2f;
+
+            foreach (var kv in tiles)
+            {
+                var t = kv.Value;
+                if (t.count == 0 || t.instances == null) continue;
+                float d = TileDistance(kv.Key, cp);
+                if (d > range || !GeometryUtility.TestPlanesAABB(frustum, t.bounds)) continue;
+
+                // instances are shuffled, so drawing a prefix thins the tile evenly
+                float lod = Mathf.Lerp(1f, farDensity, Mathf.Clamp01((d - lodStart) / (range - lodStart)));
+                int n = Mathf.Clamp(Mathf.CeilToInt(t.count * lod), 1, t.count);
+                if (n != t.drawn)
+                {
+                    argsData[0] = mesh.GetIndexCount(0);
+                    argsData[1] = (uint)n;
+                    argsData[2] = mesh.GetIndexStart(0);
+                    argsData[3] = mesh.GetBaseVertex(0);
+                    argsData[4] = 0;
+                    t.args.SetData(argsData);
+                    t.drawn = n;
+                }
+                Graphics.DrawMeshInstancedIndirect(mesh, 0, runtimeMaterial, t.bounds, t.args, 0, t.mpb,
+                    shadows, receiveShadows, gameObject.layer);
+            }
+        }
+
+        // ------------------------------------------------------------------ interaction
+        void UpdateInteraction()
+        {
+            float now = Time.time;
+            int n = 0;
+            trail.RemoveAll(t => now - t.time > recoverTime);
+            if (trail.Count > 64) trail.RemoveRange(0, trail.Count - 64);
+
+            void Live(int id, Vector3 p, float r, bool leaveTrail)
+            {
+                if (n < MaxPush) { pushPos[n] = new Vector4(p.x, p.y, p.z, r); pushWeight[n] = new Vector4(1f, 0, 0, 0); n++; }
+                if (!leaveTrail) return;
+                if (!lastPrint.TryGetValue(id, out var lp) || (lp - p).sqrMagnitude > trailSpacing * trailSpacing)
+                {
+                    lastPrint[id] = p;
+                    trail.Add(new Print { pos = p, radius = r * 0.8f, time = now });
+                }
+            }
+
+            if (playerInteraction && PlayerPreviewTool.Walking)
+                Live(0, PlayerPreviewTool.FeetPosition, playerRadius, true);
+            foreach (var gi in GrassInteractor.All)
+                if (gi != null) Live(gi.GetInstanceID(), gi.Point, gi.radius, gi.leaveTrail);
+
+            // newest footprints first; they fade out (grass springs back) over recoverTime
+            for (int i = trail.Count - 1; i >= 0 && n < MaxPush; i--)
+            {
+                var t = trail[i];
+                float k = 1f - (now - t.time) / Mathf.Max(0.01f, recoverTime);
+                pushPos[n] = new Vector4(t.pos.x, t.pos.y, t.pos.z, t.radius);
+                pushWeight[n] = new Vector4(k * k * 0.8f, 0, 0, 0);
+                n++;
+            }
+
+            Shader.SetGlobalVectorArray(PushPosId, pushPos);
+            Shader.SetGlobalVectorArray(PushWeightId, pushWeight);
+            Shader.SetGlobalFloat(PushCountId, n);
+            Shader.SetGlobalFloat(PushStrengthId, pushStrength);
+        }
+
+        float TileDistance(Vector2Int k, Vector3 cp)
+        {
+            // distance from camera (XZ) to the closest point of the tile
+            float x0 = k.x * tileSize, z0 = k.y * tileSize;
+            float dx = Mathf.Max(x0 - cp.x, 0f, cp.x - (x0 + tileSize));
+            float dz = Mathf.Max(z0 - cp.z, 0f, cp.z - (z0 + tileSize));
+            return Mathf.Sqrt(dx * dx + dz * dz);
+        }
+
+        bool EnsureResources()
+        {
+            if (runtimeMaterial == null || (material != null && runtimeMaterial.shader != material.shader))
+            {
+                if (runtimeMaterial != null) Destroy(runtimeMaterial);
+                if (material != null) runtimeMaterial = new Material(material);
+                else
+                {
+                    var shader = Resources.Load<Shader>("ProceduralGrass");
+                    if (shader == null || !shader.isSupported)
+                    {
+                        Debug.LogError("ProceduralGrass: shader 'Resources/ProceduralGrass' missing or unsupported.");
+                        enabled = false;
+                        return false;
+                    }
+                    runtimeMaterial = new Material(shader);
+                }
+            }
+            if (mesh == null) { mesh = BuildClusterMesh(); MarkAll(); }
+            return true;
+        }
+
+        void ReleaseAll()
+        {
+            foreach (var t in tiles.Values) t.Release();
+            tiles.Clear();
+        }
+
+        // ------------------------------------------------------------------ tile generation
+        void BuildTile(Vector2Int key)
+        {
+            if (!tiles.TryGetValue(key, out var tile)) tiles[key] = tile = new Tile { mpb = new MaterialPropertyBlock() };
+            tile.dirty = false;
+
+            scratch.Clear();
+            float x0 = key.x * tileSize, z0 = key.y * tileSize;
+            var rect = new Rect(x0, z0, tileSize, tileSize);
+            var rng = new System.Random(unchecked(key.x * 73856093 ^ key.y * 19349663 ^ 0x5bd1e995));
+
+            foreach (var terrain in Terrain.activeTerrains)
+            {
+                if (terrain == null || terrain.terrainData == null) continue;
+                var td = terrain.terrainData;
+                Vector3 to = terrain.GetPosition(), size = td.size;
+                var tr = new Rect(to.x, to.z, size.x, size.z);
+                if (!tr.Overlaps(rect)) continue;
+                var part = Rect.MinMaxRect(Mathf.Max(rect.xMin, tr.xMin), Mathf.Max(rect.yMin, tr.yMin),
+                                           Mathf.Min(rect.xMax, tr.xMax), Mathf.Min(rect.yMax, tr.yMax));
+                if (part.width <= 0f || part.height <= 0f) continue;
+                Generate(terrain, td, to, size, part, rng);
+            }
+
+            // Fisher-Yates shuffle so any prefix is an even sample (distance LOD draws a prefix)
+            for (int i = scratch.Count - 1; i > 0; i--)
+            {
+                int j = rng.Next(i + 1);
+                (scratch[i], scratch[j]) = (scratch[j], scratch[i]);
+            }
+
+            tile.Release();
+            tile.count = scratch.Count;
+            tile.drawn = -1;
+            if (tile.count == 0) return;
+
+            float minY = float.MaxValue, maxY = float.MinValue;
+            foreach (var s in scratch) { minY = Mathf.Min(minY, s.posYaw.y); maxY = Mathf.Max(maxY, s.posYaw.y); }
+            float pad = heightRange.y * 1.5f + 1f;
+            tile.bounds = new Bounds(new Vector3(x0 + tileSize * 0.5f, (minY + maxY) * 0.5f, z0 + tileSize * 0.5f),
+                                     new Vector3(tileSize + pad * 2f, maxY - minY + pad * 2f, tileSize + pad * 2f));
+
+            tile.instances = new ComputeBuffer(tile.count, Stride);
+            tile.instances.SetData(scratch);
+            tile.args = new ComputeBuffer(1, argsData.Length * sizeof(uint), ComputeBufferType.IndirectArguments);
+            tile.mpb.SetBuffer(InstancesId, tile.instances);
+        }
+
+        void Generate(Terrain terrain, TerrainData td, Vector3 to, Vector3 size, Rect part, System.Random rng)
+        {
+            // alphamap sub-block covering this part of the tile
+            int aRes = td.alphamapResolution, layers = td.alphamapLayers;
+            float[,,] alpha = null;
+            int ax0 = 0, az0 = 0, aw = 0, ah = 0;
+            if (layers > 0 && grassLayers != null && grassLayers.Length > 0)
+            {
+                ax0 = Mathf.Clamp(Mathf.FloorToInt((part.xMin - to.x) / size.x * aRes), 0, aRes - 1);
+                az0 = Mathf.Clamp(Mathf.FloorToInt((part.yMin - to.z) / size.z * aRes), 0, aRes - 1);
+                int ax1 = Mathf.Clamp(Mathf.CeilToInt((part.xMax - to.x) / size.x * aRes), ax0 + 1, aRes);
+                int az1 = Mathf.Clamp(Mathf.CeilToInt((part.yMax - to.z) / size.z * aRes), az0 + 1, aRes);
+                aw = ax1 - ax0; ah = az1 - az0;
+                alpha = td.GetAlphamaps(ax0, az0, aw, ah);
+            }
+
+            float minUp = Mathf.Cos(maxSlope * Mathf.Deg2Rad);
+            float fadeUp = Mathf.Cos(Mathf.Max(0f, maxSlope - 8f) * Mathf.Deg2Rad);
+            float inv = 1f / Mathf.Max(1f, patchSize);
+            bool clearings = VegetationClearings.Any(part);
+
+            // stratified jitter: one candidate per grid cell
+            int total = Mathf.CeilToInt(density * part.width * part.height);
+            int n = Mathf.Max(1, Mathf.CeilToInt(Mathf.Sqrt(total)));
+            float cx = part.width / n, cz = part.height / n;
+
+            for (int gz = 0; gz < n; gz++)
+                for (int gx = 0; gx < n; gx++)
+                {
+                    // always consume the same RNG draws so edits don't reshuffle untouched grass
+                    float jx = (float)rng.NextDouble(), jz = (float)rng.NextDouble();
+                    float accept = (float)rng.NextDouble(), rand = (float)rng.NextDouble();
+                    float yaw = (float)rng.NextDouble() * Mathf.PI * 2f;
+                    float hr = (float)rng.NextDouble(), wr = (float)rng.NextDouble();
+
+                    float wx = part.xMin + (gx + jx) * cx, wz = part.yMin + (gz + jz) * cz;
+                    float nx = (wx - to.x) / size.x, nz = (wz - to.z) / size.z;
+
+                    Vector3 normal = td.GetInterpolatedNormal(nx, nz);
+                    if (normal.y < minUp) continue;
+
+                    float w = 1f;
+                    if (alpha != null)
+                    {
+                        int ix = Mathf.Clamp(Mathf.FloorToInt(nx * aRes) - ax0, 0, aw - 1);
+                        int iz = Mathf.Clamp(Mathf.FloorToInt(nz * aRes) - az0, 0, ah - 1);
+                        w = 0f;
+                        foreach (int l in grassLayers)
+                            if (l >= 0 && l < layers) w += alpha[iz, ix, l];
+                    }
+                    if (w < minLayerWeight * 0.5f) continue;
+
+                    float patch = Mathf.PerlinNoise(wx * inv + 31.7f, wz * inv + 17.3f);
+                    float cover = w * Mathf.Lerp(1f, Mathf.Clamp01(patch * 1.6f), patchiness);
+                    cover *= Mathf.InverseLerp(minUp, fadeUp, normal.y) * 0.5f + 0.5f;   // thin out near max slope
+                    float p = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(minLayerWeight * 0.6f, Mathf.Min(1f, minLayerWeight * 1.6f), cover));
+                    if (accept > p) continue;
+                    if (clearings && VegetationClearings.BlocksGrass(wx, wz)) continue;
+
+                    float y = td.GetInterpolatedHeight(nx, nz) + to.y;
+                    float height = Mathf.Lerp(heightRange.x, heightRange.y, hr) * Mathf.Lerp(0.55f, 1f, p);
+                    float dry = Mathf.Clamp01(Mathf.PerlinNoise(wx * inv * 2.3f + 5f, wz * inv * 2.3f + 9f) * 1.3f - 0.35f
+                                              + (1f - w) * 0.5f);
+
+                    scratch.Add(new Inst
+                    {
+                        posYaw = new Vector4(wx, y, wz, yaw),
+                        normalHeight = new Vector4(normal.x, normal.y, normal.z, height),
+                        extra = new Vector4(Mathf.Lerp(widthRange.x, widthRange.y, wr), dry, rand, 0f),
+                    });
+                }
+        }
+
+        // ------------------------------------------------------------------ cluster mesh
+        Mesh BuildClusterMesh()
+        {
+            var rng = new System.Random(1234);
+            var verts = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var colors = new List<Color>();
+            var tris = new List<int>();
+
+            for (int b = 0; b < bladesPerCluster; b++)
+            {
+                float ang = (float)rng.NextDouble() * Mathf.PI * 2f;
+                float rad = b == 0 ? 0f : 0.05f + (float)rng.NextDouble() * 0.12f;
+                var root = new Vector3(Mathf.Cos(ang) * rad, 0f, Mathf.Sin(ang) * rad);
+                float face = (float)rng.NextDouble() * Mathf.PI * 2f;
+                var right = new Vector3(Mathf.Cos(face), 0f, Mathf.Sin(face));
+                var fwd = Vector3.Cross(right, Vector3.up);
+                float lean = 0.1f + (float)rng.NextDouble() * 0.3f;
+                float h = 0.75f + (float)rng.NextDouble() * 0.4f;
+                float w = bladeWidth * (0.8f + (float)rng.NextDouble() * 0.4f);
+                var col = new Color((float)rng.NextDouble(), 0f, 0f, 1f);
+                int start = verts.Count;
+
+                for (int s = 0; s <= segments; s++)
+                {
+                    float t = (float)s / segments;
+                    var center = root + fwd * (lean * t * t) + Vector3.up * (t * h);
+                    // normal of the curved blade, tilted toward the bend
+                    var tangent = (fwd * (2f * lean * t) + Vector3.up * h).normalized;
+                    var n = Vector3.Cross(right, tangent).normalized;
+                    if (s == segments)
+                    {
+                        verts.Add(center); normals.Add(n); uvs.Add(new Vector2(0.5f, 1f)); colors.Add(col);
+                    }
+                    else
+                    {
+                        float hw = w * 0.5f * Mathf.Pow(1f - t, 0.7f);
+                        verts.Add(center - right * hw); normals.Add(n); uvs.Add(new Vector2(0f, t)); colors.Add(col);
+                        verts.Add(center + right * hw); normals.Add(n); uvs.Add(new Vector2(1f, t)); colors.Add(col);
+                    }
+                }
+
+                for (int s = 0; s < segments; s++)
+                {
+                    int i0 = start + s * 2;
+                    if (s == segments - 1)
+                    {
+                        tris.Add(i0); tris.Add(i0 + 2); tris.Add(i0 + 1);
+                    }
+                    else
+                    {
+                        tris.Add(i0); tris.Add(i0 + 2); tris.Add(i0 + 1);
+                        tris.Add(i0 + 1); tris.Add(i0 + 2); tris.Add(i0 + 3);
+                    }
+                }
+            }
+
+            var m = new Mesh { name = "GrassCluster" };
+            m.SetVertices(verts);
+            m.SetNormals(normals);
+            m.SetUVs(0, uvs);
+            m.SetColors(colors);
+            m.SetTriangles(tris, 0);
+            m.bounds = new Bounds(Vector3.up * 0.5f, Vector3.one * 2f);
+            return m;
+        }
+    }
+}

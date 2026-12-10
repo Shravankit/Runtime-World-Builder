@@ -188,6 +188,11 @@
                         <ui:Slider name="sld-path-width" label="Width (m)" low-value="2" high-value="30" value="8" show-input-field="true" class="field" />
                         <ui:Slider name="sld-road-shoulder" label="Shoulder (m)" low-value="0" high-value="20" value="6" show-input-field="true" class="field" />
 
+                        <ui:Label text="LAYOUT" class="section-title" />
+                        <ui:Toggle name="tgl-road-route" label="Follow terrain" value="true" class="field" />
+                        <ui:Slider name="sld-road-radius" label="Min curve (m)" low-value="8" high-value="150" value="25" show-input-field="true" class="field" />
+                        <ui:Label text="Follow terrain winds the road around steep hills between your points, like a real mountain road. Min curve: 15 mountain, 30 country, 100+ highway." class="note" />
+
                         <ui:VisualElement class="hints">
                             <ui:VisualElement class="hint-row"><ui:Label text="LMB" class="hint-key" /><ui:Label text="Add a point / drag a point" class="hint-text" /></ui:VisualElement>
                             <ui:VisualElement class="hint-row"><ui:Label text="ENTER" class="hint-key" /><ui:Label text="Build the road" class="hint-text" /></ui:VisualElement>
@@ -354,8 +359,10 @@
                 <ui:Label name="lbl-coords" text="X —  Y —  Z —" class="status-item status-mono" />
             </ui:VisualElement>
             <ui:VisualElement class="status-group">
-                <ui:Label text="RMB orbit" class="status-item" />
+                <ui:Label text="RMB+WASD fly" class="status-item" />
+                <ui:Label text="Alt+LMB orbit" class="status-item" />
                 <ui:Label text="MMB pan" class="status-item" />
+                <ui:Label text="F focus" class="status-item" />
                 <ui:Label text="Wheel zoom" class="status-item" />
                 <ui:Label text="Home reframe" class="status-item" />
                 <ui:Label text="1–8 tools" class="status-item" />

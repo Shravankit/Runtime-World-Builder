@@ -126,6 +126,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
                 BindSlider("sld-path-width", v => road.width = v);
                 BindSlider("sld-road-shoulder", v => road.shoulder = v);
+                BindSlider("sld-road-radius", v => road.minCurveRadius = v);
+                BindToggle("tgl-road-route", v => road.followTerrain = v);
                 BindSlider("sld-water-width", v => riverWidth = v);
                 BindSlider("sld-water-depth", v => { riverDepth = v; lakeDepth = Mathf.Max(2f, v); pondDepth = Mathf.Clamp(v * 0.5f, 0.5f, 5f); });
                 BindSlider("sld-water-radius", v => { lakeRadius = v; pondRadius = Mathf.Min(v, 30f); });
@@ -295,7 +297,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
         {
             if (MarkerCount > 0) UpdateMarkers();
 
-            bool overUI = IsPointerOverUI();
+            bool overUI = IsPointerOverUI() || OrbitCameraController.BlocksTools;
             bool preview = PlayerPreviewTool.Active;
 
             SetStamper(mode == Mode.Stamp && !overUI && !preview);
@@ -309,7 +311,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
             if (brush) { UpdateBrush(world, settings, overUI); return; }
 
-            if (IsPathMode && !Typing() && Input.GetKeyDown(editModeKey)) SetEditMode(!editMode);
+            if (IsPathMode && !Typing() && !OrbitCameraController.BlocksTools && Input.GetKeyDown(editModeKey)) SetEditMode(!editMode);
             if (editMode && IsPathMode) { UpdateEdit(world, settings, overUI); return; }
 
             if (!Typing())

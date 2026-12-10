@@ -6,7 +6,7 @@
      line         rgba(120, 200, 255, 0.14)
      accent       #00E0FF   (cyan)
      accent-2     #7A5CFF   (violet, secondary highlights)
-     text         #E8F3FF   muted #8FA6C4   faint #5C7090
+     text         #E8F3FF   muted #8FA6C4   faint #8296B6
 */
 
 .rwb-root { position: absolute; left: 0; right: 0; top: 0; bottom: 0; font-size: 12px; color: #E8F3FF; }
@@ -53,7 +53,7 @@
 
 /* ---------- Top bar ---------- */
 .top-bar {
-    position: absolute; left: 10px; right: 10px; top: 10px; height: 46px;
+    position: absolute; left: 10px; right: 10px; top: 10px; height: 50px;
     flex-direction: row; align-items: center; justify-content: space-between;
     padding: 0 8px 0 10px; background-color: rgba(7, 12, 22, 0.86);
     border-width: 1px; border-color: rgba(120, 200, 255, 0.14); border-radius: 12px;
@@ -91,20 +91,21 @@
 .top-btn--accent:hover .btn-icon { -unity-background-image-tint-color: #04131C; }
 
 /* ---------- Sidebar ---------- */
-.sidebar { position: absolute; left: 10px; top: 66px; bottom: 44px; flex-direction: row; }
+.sidebar { position: absolute; left: 10px; top: 70px; bottom: 44px; flex-direction: row; }
 
 .tool-rail {
     width: 64px; padding: 8px 6px; background-color: rgba(7, 12, 22, 0.86);
     border-width: 1px; border-color: rgba(120, 200, 255, 0.14); border-radius: 12px; align-self: flex-start;
 }
 .rail-btn {
+    overflow: visible;
     height: 54px; flex-direction: column; align-items: center; justify-content: center;
     background-color: transparent; border-width: 1px; border-color: transparent; border-radius: 9px;
     padding: 0; margin: 0 0 3px 0;
     transition-duration: 0.12s; transition-property: background-color, border-color;
 }
 .rail-icon { width: 20px; height: 20px; margin-bottom: 4px; }
-.rwb-root .rail-lbl { font-size: 9px; -unity-font-style: bold; letter-spacing: 0.5px; margin: 0; padding: 0; color: #8FA6C4; }
+.rwb-root .rail-lbl { white-space: nowrap; -unity-text-align: middle-center; font-size: 10px; -unity-font-style: bold; letter-spacing: 0.5px; margin: 0; padding: 0; color: #8FA6C4; }
 .rail-btn:hover { background-color: rgba(0, 224, 255, 0.08); }
 .rail-btn:hover .rail-icon { -unity-background-image-tint-color: #DFF8FF; }
 .rail-btn--active { background-color: rgba(0, 224, 255, 0.14); border-color: rgba(0, 224, 255, 0.65); }
@@ -113,20 +114,20 @@
 .rail-sep { height: 1px; margin: 4px 8px 7px 8px; background-color: rgba(120, 200, 255, 0.14); }
 
 .tool-popover {
-    width: 318px; margin-left: 8px; padding: 14px 14px 0 14px;
+    width: 332px; margin-left: 8px; padding: 14px 14px 0 14px;
     background-color: rgba(7, 12, 22, 0.88);
     border-width: 1px; border-color: rgba(120, 200, 255, 0.14); border-radius: 12px;
     border-left-color: rgba(0, 224, 255, 0.45);
 }
 .popover-header { flex-direction: row; justify-content: space-between; align-items: flex-start; }
 .popover-heading { flex-shrink: 1; }
-.rwb-root .popover-kicker { font-size: 9px; -unity-font-style: bold; letter-spacing: 3px; margin: 0; color: #00E0FF; }
+.rwb-root .popover-kicker { font-size: 10px; -unity-font-style: bold; letter-spacing: 3px; margin: 0; color: #00E0FF; }
 .popover-title { font-size: 20px; -unity-font-style: bold; letter-spacing: 1px; margin: 2px 0 0 0; }
 .rwb-root .popover-subtitle { font-size: 11px; margin: 3px 0 0 0; color: #8FA6C4; }
 .accent-line { height: 2px; width: 48px; margin: 10px 0 4px 0; background-color: #00E0FF; border-radius: 1px; }
 
 .icon-btn {
-    width: 26px; height: 26px; background-color: rgba(255, 255, 255, 0.04); border-width: 1px;
+    width: 32px; height: 32px; background-color: rgba(255, 255, 255, 0.04); border-width: 1px;
     border-color: rgba(120, 200, 255, 0.14); border-radius: 7px; padding: 0; margin: 0; font-size: 13px;
     transition-duration: 0.12s; transition-property: background-color, border-color;
 }
@@ -138,11 +139,12 @@
 .page-footer { padding: 12px 0 14px 0; border-top-width: 1px; border-top-color: rgba(120, 200, 255, 0.12); }
 
 .rwb-root .section-title {
-    font-size: 9px; -unity-font-style: bold; letter-spacing: 2px; margin: 14px 0 8px 0; color: #5C7090;
+    border-bottom-width: 1px; border-bottom-color: rgba(120, 200, 255, 0.08); padding-bottom: 4px;
+    font-size: 10px; -unity-font-style: bold; letter-spacing: 2px; margin: 14px 0 8px 0; color: #8296B6;
 }
 .group { }
 .rwb-root .lead { font-size: 12px; margin: 0 0 12px 0; color: #B9CBE2; }
-.rwb-root .note { font-size: 10px; margin: 2px 0 6px 0; color: #5C7090; }
+.rwb-root .note { font-size: 11px; margin: 2px 0 6px 0; color: #8296B6; }
 .rwb-root .footer-status { font-size: 10px; margin: 8px 0 0 0; color: #7FDFF0; -unity-text-align: middle-center; }
 
 /* ---------- Fields ---------- */
@@ -209,6 +211,8 @@
 .tile--third { width: 92px; }
 .tile-icon { width: 22px; height: 22px; margin-bottom: 6px; }
 .rwb-root .tile-lbl { font-size: 11px; -unity-font-style: bold; margin: 0; padding: 0; color: #A8BBD4; }
+.tile:active { background-color: rgba(0, 224, 255, 0.20); scale: 0.97 0.97; }
+.tile { transition-property: background-color, border-color, scale; }
 .tile:hover { background-color: rgba(0, 224, 255, 0.08); border-color: rgba(0, 224, 255, 0.40); }
 .tile.seg-btn--active { background-color: rgba(0, 224, 255, 0.14); border-color: #00E0FF; }
 .tile.seg-btn--active .tile-icon { -unity-background-image-tint-color: #00E0FF; }
@@ -220,7 +224,7 @@
     background-color: rgba(0, 0, 0, 0.35); border-radius: 9px; border-width: 1px; border-color: rgba(120, 200, 255, 0.12);
 }
 .seg-btn {
-    flex-grow: 1; flex-basis: 0; height: 28px; margin: 0; padding: 0 6px;
+    flex-grow: 1; flex-basis: 0; height: 32px; margin: 0; padding: 0 6px;
     background-color: transparent; border-width: 0; border-radius: 7px;
     font-size: 11px; -unity-font-style: bold;
     transition-duration: 0.12s; transition-property: background-color;
@@ -242,7 +246,7 @@
 
 /* ---------- Buttons ---------- */
 .btn {
-    min-height: 34px; flex-direction: row; align-items: center; justify-content: center;
+    min-height: 36px; flex-direction: row; align-items: center; justify-content: center;
     margin: 0; padding: 0 12px; border-radius: 8px; border-width: 1px;
     font-size: 12px; -unity-font-style: bold; letter-spacing: 0.5px; white-space: normal;
     transition-duration: 0.12s; transition-property: background-color, border-color;
@@ -272,7 +276,7 @@
 }
 .hint-row { flex-direction: row; align-items: center; margin-bottom: 5px; }
 .rwb-root .hint-key {
-    font-size: 9px; -unity-font-style: bold; letter-spacing: 1px; color: #00E0FF;
+    font-size: 10px; -unity-font-style: bold; letter-spacing: 1px; color: #00E0FF;
     background-color: rgba(0, 224, 255, 0.10); border-radius: 4px; padding: 2px 0; margin: 0 9px 0 0;
     width: 46px; -unity-text-align: middle-center;
 }
@@ -312,13 +316,13 @@
 .rwb-root .dpad-core-lbl { font-size: 9px; -unity-font-style: bold; letter-spacing: 2px; margin: 0; color: #00E0FF; }
 
 /* ---------- Right HUD ---------- */
-.right-cluster { position: absolute; right: 10px; top: 66px; width: 176px; align-items: stretch; }
+.right-cluster { position: absolute; right: 10px; top: 70px; width: 176px; align-items: stretch; }
 .card {
     background-color: rgba(7, 12, 22, 0.86); border-width: 1px; border-color: rgba(120, 200, 255, 0.14);
     border-radius: 12px; padding: 10px 12px; margin-bottom: 8px;
 }
 .hud-card { border-top-color: rgba(0, 224, 255, 0.45); }
-.rwb-root .card-caption { font-size: 9px; -unity-font-style: bold; letter-spacing: 2px; margin: 0 0 3px 0; color: #5C7090; }
+.rwb-root .card-caption { font-size: 10px; -unity-font-style: bold; letter-spacing: 2px; margin: 0 0 3px 0; color: #8296B6; }
 .active-tool-name { font-size: 15px; -unity-font-style: bold; margin: 0; }
 .rwb-root .active-tool-detail { font-size: 10px; margin: 3px 0 0 0; color: #7FDFF0; }
 .gizmo-card { flex-direction: row; align-items: center; justify-content: space-between; padding: 8px 10px; }
@@ -332,7 +336,7 @@
 .rwb-root .compass-arrow { font-size: 15px; -unity-font-style: bold; margin: 0; color: #00E0FF; }
 .rwb-root .compass-n { font-size: 8px; -unity-font-style: bold; margin: -3px 0 0 0; color: #8FA6C4; }
 .axis-row { flex-direction: row; }
-.axis { width: 28px; height: 28px; border-radius: 14px; margin-left: 5px; font-size: 11px; -unity-font-style: bold; }
+.axis { width: 32px; height: 32px; border-radius: 16px; margin-left: 5px; font-size: 11px; -unity-font-style: bold; }
 .rwb-root .axis-x { color: #FF5C7A; border-color: rgba(255, 92, 122, 0.5); }
 .rwb-root .axis-y { color: #2BE4A0; border-color: rgba(43, 228, 160, 0.5); }
 .rwb-root .axis-z { color: #4DA3FF; border-color: rgba(77, 163, 255, 0.5); }
@@ -362,7 +366,7 @@
 .status-group { flex-direction: row; align-items: center; flex-basis: 0; flex-grow: 1; justify-content: center; }
 .status-group--start { justify-content: flex-start; }
 .status-group--end { justify-content: flex-end; }
-.rwb-root .status-item { font-size: 10px; margin: 0 7px; color: #5C7090; }
+.rwb-root .status-item { font-size: 11px; margin: 0 7px; color: #8296B6; }
 .rwb-root .status-mono { color: #7FDFF0; -unity-font-style: bold; }
 
 .show-ui-btn {
@@ -383,3 +387,35 @@
 .unity-base-dropdown__item .unity-label,
 .unity-base-dropdown__item .unity-text-element { color: #DCE8F5; font-size: 11px; }
 
+
+/* ---------- Accessibility & feedback layer (ui-ux-pro-max pass) ---------- */
+/* Visible keyboard focus on every interactive control */
+.top-btn:focus, .rail-btn:focus, .icon-btn:focus, .tile:focus, .seg-btn:focus,
+.btn:focus, .dpad-btn:focus, .gizmo-btn:focus, .show-ui-btn:focus {
+    border-color: #FFFFFF; border-width: 1px;
+}
+.rwb-root .unity-base-slider:focus .unity-base-slider__dragger { border-color: #FFFFFF; }
+.rwb-root .unity-toggle:focus .unity-toggle__checkmark { border-color: #FFFFFF; }
+
+/* Pressed feedback: subtle press-in */
+.top-btn:active, .rail-btn:active, .icon-btn:active, .btn:active, .dpad-btn:active, .gizmo-btn:active { scale: 0.97 0.97; }
+.top-btn, .rail-btn, .icon-btn, .btn, .dpad-btn, .gizmo-btn {
+    transition-property: background-color, border-color, scale; transition-duration: 0.12s; transition-timing-function: ease-out;
+}
+
+/* Disabled state reads as disabled, not broken */
+.rwb-root .unity-button:disabled, .rwb-root .unity-base-field:disabled { opacity: 0.4; }
+
+/* Active rail tab gets a leading accent bar for non-color cue */
+.rail-btn--active { border-left-width: 3px; border-left-color: #00E0FF; }
+
+/* Danger text needs stronger contrast */
+.rwb-root .btn--danger, .rwb-root .btn--danger .unity-text-element { color: #FFB3C1; }
+
+/* Toast: solid, readable */
+.toast--fade { opacity: 0; }
+.rwb-root .toast-lbl { background-color: rgba(10, 18, 32, 0.95); }
+
+/* Hover lift on cards in the right HUD */
+.card { transition-property: border-color; transition-duration: 0.15s; }
+.card:hover { border-color: rgba(0, 224, 255, 0.30); }

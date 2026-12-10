@@ -16,6 +16,7 @@ namespace RuntimeWorldBuilder.Runtime.Import
         float angle, phase, progress = -1f;
 
         public bool IsVisible { get; private set; }
+        public static int VisibleCount { get; private set; }   // any overlay on screen
 
         public LoadingOverlay(VisualElement root)
         {
@@ -98,6 +99,7 @@ namespace RuntimeWorldBuilder.Runtime.Import
             SetProgress(-1f);
             overlay.style.display = DisplayStyle.Flex;
             overlay.BringToFront();
+            if (!IsVisible) VisibleCount++;
             IsVisible = true;
             anim.Resume();
         }
@@ -109,9 +111,13 @@ namespace RuntimeWorldBuilder.Runtime.Import
             SetProgress(progress);
         }
 
+        /// 0..1 background opacity: 1 hides the world completely (startup), lower lets it show through.
+        public void SetBackdrop(float alpha) => overlay.style.backgroundColor = new Color(0.04f, 0.05f, 0.07f, alpha);
+
         public void Hide()
         {
             overlay.style.display = DisplayStyle.None;
+            if (IsVisible) VisibleCount--;
             IsVisible = false;
             anim.Pause();
         }

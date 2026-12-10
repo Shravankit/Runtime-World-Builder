@@ -7,7 +7,10 @@ namespace RuntimeWorldBuilder.Runtime.Features
     /// Put it on the Main Camera (and disable any other camera-move script on it).
     /// Because the tools raycast from Camera.main, points can be added from any view.
     ///
-    /// Mouse:  Middle-drag = orbit | Shift + Middle-drag = pan | Scroll wheel / trackpad two-finger scroll = zoom
+    /// Unity Scene-view controls:
+    ///   RMB hold = look around, + WASD/QE = fly (Shift = fast, scroll while flying = fly speed)
+    ///   Alt + LMB = orbit pivot | Alt + RMB = zoom | MMB = pan | F = focus point under cursor
+    /// Also: Middle-drag + Ctrl = orbit | Scroll wheel / trackpad two-finger scroll = zoom
     /// Keys:   Arrows = orbit | Shift + Arrows = pan | PageUp/PageDown = zoom
     ///         Home = frame the whole terrain (north up) | End / Keypad7 = top-down | Keypad1 = front | Keypad3 = right | Keypad9 = opposite side
     /// Scroll ALWAYS zooms the camera. Brush / stamp size is changed with + and - (see SizeKeys).
@@ -24,7 +27,12 @@ namespace RuntimeWorldBuilder.Runtime.Features
         [Header("Orbit")]
         [SerializeField] float orbitSpeed = 3f;            // degrees per mouse unit
         [SerializeField] float keyOrbitSpeed = 90f;        // degrees per second
-        [SerializeField] Vector2 pitchLimits = new(5f, 89f);
+        [SerializeField] Vector2 pitchLimits = new(-85f, 89f);
+
+        [Header("Fly (RMB + WASD)")]
+        [SerializeField] float lookSpeed = 2.5f;
+        [SerializeField] float flySpeed = 60f;             // m/s, scroll while holding RMB to change
+        [SerializeField] float fastMultiplier = 4f;
 
         [Header("Pan / Zoom")]
         [SerializeField] float panSpeed = 1f;
@@ -41,7 +49,11 @@ namespace RuntimeWorldBuilder.Runtime.Features
         float yaw, pitch = 40f, distance = 800f;
         Vector3 cTarget; float cYaw, cPitch, cDistance;    // smoothed (current) values
         bool focused;
-        bool dragOrbit, dragPan;
+        bool dragOrbit, dragPan, dragLook, dragZoom;
+        public static bool IsNavigating { get; private set; }
+        /// True while the user is steering the camera (Alt held, RMB held, or any nav drag): tools should ignore clicks / keys.
+        public static bool BlocksTools =>
+            IsNavigating || Input.GetMouseButton(1) || Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
 
         public float Yaw { get => yaw; set => yaw = Mathf.Repeat(value, 360f); }
         public float Pitch { get => pitch; set => pitch = Mathf.Clamp(value, pitchLimits.x, pitchLimits.y); }
@@ -115,11 +127,22 @@ namespace RuntimeWorldBuilder.Runtime.Features
             bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
             bool overUI = HeightmapImportTool.OverPanel;
 
-            // ---- mouse drag (a drag that started on terrain keeps going even if it crosses a panel) ----
-            if (Input.GetMouseButtonDown(2) && !overUI) { dragOrbit = !shift; dragPan = shift; }
-            if (Input.GetMouseButtonUp(2)) dragOrbit = dragPan = false;
+            // ---- mouse (Unity Scene view). A drag that started in the viewport continues over panels. ----
+            bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+            bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+            if (!overUI)
+            {
+                if (Input.GetMouseButtonDown(0) && alt) dragOrbit = true;
+                if (Input.GetMouseButtonDown(1)) { if (alt) dragZoom = true; else dragLook = true; }
+                if (Input.GetMouseButtonDown(2)) { if (ctrl) dragOrbit = true; else dragPan = true; }
+            }
+            if (Input.GetMouseButtonUp(0)) dragOrbit = false;
+            if (Input.GetMouseButtonUp(1)) dragLook = dragZoom = false;
+            if (Input.GetMouseButtonUp(2)) dragPan = dragOrbit = false;
+            IsNavigating = dragOrbit || dragPan || dragLook || dragZoom;
 
             float mx = Input.GetAxis("Mouse X"), my = Input.GetAxis("Mouse Y");
+            float dt = Time.unscaledDeltaTime;
             if (dragOrbit)
             {
                 Yaw += mx * orbitSpeed;
@@ -127,18 +150,48 @@ namespace RuntimeWorldBuilder.Runtime.Features
             }
             else if (dragPan)
             {
-                Pan(-mx, -my, distance * 0.02f * panSpeed);
+                PanScreen(-mx, -my, distance * 0.02f * panSpeed);
+            }
+            else if (dragZoom)
+            {
+                Distance = distance * (1f - (mx + my) * 0.03f);
+            }
+            else if (dragLook)
+            {
+                // first-person look: rotate around the camera itself, keep the pivot in front of it
+                Vector3 eye = target - Quaternion.Euler(pitch, yaw, 0f) * Vector3.forward * distance;
+                Yaw += mx * lookSpeed;
+                Pitch -= my * lookSpeed;
+                var rot = Quaternion.Euler(pitch, yaw, 0f);
+
+                float speed = flySpeed * (shift ? fastMultiplier : 1f);
+                var move = new Vector3(
+                    (Input.GetKey(KeyCode.D) ? 1f : 0f) - (Input.GetKey(KeyCode.A) ? 1f : 0f),
+                    (Input.GetKey(KeyCode.E) ? 1f : 0f) - (Input.GetKey(KeyCode.Q) ? 1f : 0f),
+                    (Input.GetKey(KeyCode.W) ? 1f : 0f) - (Input.GetKey(KeyCode.S) ? 1f : 0f));
+                eye += (rot * new Vector3(move.x, 0f, move.z) + Vector3.up * move.y) * speed * dt;
+                target = eye + rot * Vector3.forward * distance;
+
+                float sc = Input.mouseScrollDelta.y;
+                if (sc != 0f) flySpeed = Mathf.Clamp(flySpeed * (1f + sc * 0.15f), 2f, 2000f);
             }
 
-            // ---- zoom: scroll wheel and trackpad two-finger scroll, always ----
+            // ---- zoom: scroll wheel / trackpad (not while flying: there it sets fly speed) ----
             float scroll = Mathf.Clamp(Input.mouseScrollDelta.y, -3f, 3f);
-            if (scroll != 0f && !overUI)
+            if (scroll != 0f && !overUI && !dragLook)
                 Distance = distance * (1f - scroll * zoomSpeed);
-            if (Input.GetKey(KeyCode.PageUp)) Distance = distance * (1f - 1.5f * Time.unscaledDeltaTime);
-            if (Input.GetKey(KeyCode.PageDown)) Distance = distance * (1f + 1.5f * Time.unscaledDeltaTime);
+            if (Input.GetKey(KeyCode.PageUp)) Distance = distance * (1f - 1.5f * dt);
+            if (Input.GetKey(KeyCode.PageDown)) Distance = distance * (1f + 1.5f * dt);
+
+            // ---- F: focus the point under the cursor ----
+            if (Input.GetKeyDown(KeyCode.F) && !dragLook && cam != null &&
+                Physics.Raycast(cam.ScreenPointToRay(Input.mousePosition), out var fhit, 20000f))
+            {
+                target = fhit.point;
+                Distance = Mathf.Min(distance, 150f);
+            }
 
             // ---- keyboard orbit / pan ----
-            float dt = Time.unscaledDeltaTime;
             float h = (Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f);
             float v = (Input.GetKey(KeyCode.UpArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.DownArrow) ? 1f : 0f);
             if (h != 0f || v != 0f)
@@ -176,6 +229,13 @@ namespace RuntimeWorldBuilder.Runtime.Features
         {
             var yawRot = Quaternion.Euler(0f, yaw, 0f);
             target += (yawRot * Vector3.right * right + yawRot * Vector3.forward * forward) * scale;
+        }
+
+        /// Pans in screen space (right / up of the camera), like Unity's MMB pan.
+        void PanScreen(float right, float up, float scale)
+        {
+            var rot = Quaternion.Euler(pitch, yaw, 0f);
+            target += (rot * Vector3.right * right + rot * Vector3.up * up) * scale;
         }
 
         void ReframeFromWorld()

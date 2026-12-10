@@ -208,7 +208,7 @@ namespace RuntimeWorldBuilder.UI
                 if (Input.GetKeyDown(KeyCode.H)) ToggleUiHidden();
 
                 // WorldEditorTool toggles path edit mode with E: mirror it on the Draw / Edit switch.
-                if (Input.GetKeyDown(KeyCode.E))
+                if (Input.GetKeyDown(KeyCode.E) && !RuntimeWorldBuilder.Runtime.Features.OrbitCameraController.BlocksTools)
                 {
                     if (_currentMode == ToolMode.Roads) ToggleSeg(ref _roadEdit, _setRoadSeg);
                     else if (_currentMode == ToolMode.Water && _waterType == "River") ToggleSeg(ref _riverEdit, _setRiverSeg);
@@ -415,7 +415,7 @@ namespace RuntimeWorldBuilder.UI
             if (_root == null || _uiHidden) return;
             bool editsTerrain = _currentMode is ToolMode.Sculpt or ToolMode.Stamps
                 || (_currentMode == ToolMode.Water && _waterType != "River");
-            if (editsTerrain && Input.GetMouseButtonDown(0) && !PointerOverUI())
+            if (editsTerrain && Input.GetMouseButtonDown(0) && !RuntimeWorldBuilder.Runtime.Features.OrbitCameraController.BlocksTools && !PointerOverUI())
                 SetSaveState(false);
         }
 

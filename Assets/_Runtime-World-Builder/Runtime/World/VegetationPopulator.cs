@@ -128,6 +128,10 @@ namespace RuntimeWorldBuilder.Runtime.World
 
             // ---- rules ----
             var sampler = new Sampler(biome, chunk.Coord, s.chunkSize);
+            Vector3 o3 = s.ChunkOrigin(chunk.Coord);
+            var origin = new Vector2(o3.x, o3.z);
+            // road corridors etc. only cost anything in chunks they actually touch
+            bool cleared = VegetationClearings.Any(new Rect(origin, Vector2.one * s.chunkSize));
             treeBuffer.Clear();
             int dRes = veg.detailResolution;
 
@@ -139,11 +143,13 @@ namespace RuntimeWorldBuilder.Runtime.World
 
                 if (proto.treeIdx[i] >= 0)
                 {
-                    PlaceTrees(r, sampler, s.chunkSize, H, slope, proto.treeIdx[i], rng, treeBuffer, veg.maxTreesPerChunk);
+                    PlaceTrees(r, sampler, s.chunkSize, H, slope, proto.treeIdx[i], rng, treeBuffer, veg.maxTreesPerChunk,
+                        cleared ? origin : (Vector2?)null);
                 }
                 else if (proto.detailIdx[i] >= 0)
                 {
-                    var it = PaintGrass(td, r, sampler, veg, dRes, H, slope, proto.detailIdx[i], rng);
+                    var it = PaintGrass(td, r, sampler, veg, dRes, H, slope, proto.detailIdx[i], rng,
+                        cleared ? origin : (Vector2?)null, s.chunkSize);
                     while (true)
                     {
                         if (terrain == null) yield break;
@@ -233,7 +239,8 @@ namespace RuntimeWorldBuilder.Runtime.World
 
         // ---------- trees: jittered grid, accepted by biome-layer weight ----------
         static void PlaceTrees(VegetationRule r, Sampler sampler, float chunkSize,
-            float[,] H, float[,] slope, int protoIndex, System.Random rng, List<TreeInstance> output, int maxTrees)
+            float[,] H, float[,] slope, int protoIndex, System.Random rng, List<TreeInstance> output, int maxTrees,
+            Vector2? clearOrigin)
         {
             if (r.density <= 0f) return;
             float step = Mathf.Sqrt(10000f / r.density);          // metres between grid points
@@ -256,6 +263,9 @@ namespace RuntimeWorldBuilder.Runtime.World
                     if (output.Count >= maxTrees) continue;
 
                     float nx = (gx + jx) * cell / chunkSize, nz = (gz + jz) * cell / chunkSize;
+                    if (clearOrigin.HasValue &&
+                        VegetationClearings.BlocksTree(clearOrigin.Value.x + nx * chunkSize, clearOrigin.Value.y + nz * chunkSize))
+                        continue;
 
                     // cheap rejections first
                     float h01 = Bilinear(H, nx, nz);
@@ -282,7 +292,8 @@ namespace RuntimeWorldBuilder.Runtime.World
 
         // ---------- grass: per detail cell, count from layer weight (time-sliced) ----------
         static IEnumerator PaintGrass(TerrainData td, VegetationRule r, Sampler sampler, VegetationSettings veg,
-            int dRes, float[,] H, float[,] slope, int detailIndex, System.Random rng)
+            int dRes, float[,] H, float[,] slope, int detailIndex, System.Random rng,
+            Vector2? clearOrigin, float chunkSize)
         {
             float maxCount = Mathf.Clamp(r.density, 0f, Mathf.Min(16, veg.maxDetailPerCell));
             if (maxCount <= 0f) yield break;
@@ -308,6 +319,9 @@ namespace RuntimeWorldBuilder.Runtime.World
                 {
                     float jitter = (float)rng.NextDouble();
                     float nx = (x + 0.5f) / dRes;
+                    if (clearOrigin.HasValue &&
+                        VegetationClearings.BlocksGrass(clearOrigin.Value.x + nx * chunkSize, clearOrigin.Value.y + nz * chunkSize))
+                        continue;
 
                     float h01 = Bilinear(H, nx, nz);
                     if (h01 < minH || h01 > maxH) continue;

@@ -20,6 +20,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
         /// True while placing a marker or walking. Other editing tools should ignore the mouse while this is set.
         public static bool Active { get; private set; }
         public static bool Walking { get; private set; }
+        /// Player's feet while walking (used by ProceduralGrass to bend/trample grass).
+        public static Vector3 FeetPosition { get; private set; }
 
         [Header("Player")]
         [SerializeField] float eyeHeight = 1.7f;
@@ -89,7 +91,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
             }
             if (placing && Input.GetKeyDown(KeyCode.Escape)) SetPlacing(false);
 
-            if (placing && Input.GetMouseButtonDown(0) && !HeightmapImportTool.OverPanel)
+            if (placing && Input.GetMouseButtonDown(0) && !OrbitCameraController.BlocksTools && !HeightmapImportTool.OverPanel)
                 PlaceMarkerFromMouse();
 
             UpdateMarkerScale();
@@ -257,8 +259,11 @@ namespace RuntimeWorldBuilder.Runtime.Features
             return true;
         }
 
-        void ApplyCamera() =>
+        void ApplyCamera()
+        {
+            FeetPosition = feet;
             cam.transform.SetPositionAndRotation(feet + Vector3.up * eyeHeight, Quaternion.Euler(pitch, yaw, 0f));
+        }
 
         // ---------------- helpers ----------------
         void RefreshActive() => Active = placing || Walking;
