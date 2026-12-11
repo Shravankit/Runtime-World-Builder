@@ -358,7 +358,12 @@
             <ui:VisualElement class="status-group status-group--start">
                 <ui:Label name="lbl-coords" text="X —  Y —  Z —" class="status-item status-mono" />
             </ui:VisualElement>
-            <ui:VisualElement class="status-group">
+            <!-- Player preview (M / V): its key hints replace the editor hints -->
+            <ui:VisualElement name="status-mode" class="status-group hidden" picking-mode="Ignore">
+                <ui:Label name="lbl-mode-badge" text="PLAYER" class="status-mode-badge" picking-mode="Ignore" />
+                <ui:Label name="lbl-mode-hint" text="" class="status-item status-mode-hint" picking-mode="Ignore" />
+            </ui:VisualElement>
+            <ui:VisualElement name="status-hints" class="status-group">
                 <ui:Label text="RMB+WASD fly" class="status-item" />
                 <ui:Label text="Alt+LMB orbit" class="status-item" />
                 <ui:Label text="MMB pan" class="status-item" />
@@ -367,6 +372,8 @@
                 <ui:Label text="Home reframe" class="status-item" />
                 <ui:Label text="1–8 tools" class="status-item" />
                 <ui:Label text="H hide UI" class="status-item" />
+                <ui:Label text="M marker" class="status-item" />
+                <ui:Label text="V walk" class="status-item" />
             </ui:VisualElement>
             <ui:VisualElement class="status-group status-group--end">
                 <ui:Label name="lbl-fps" text="— FPS" class="status-item status-mono status-end" />

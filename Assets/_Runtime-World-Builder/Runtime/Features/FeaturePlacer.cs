@@ -66,7 +66,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
             if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) Finish(world, s);
             if (Input.GetKeyDown(KeyCode.Backspace) && pts.Count > 0) { pts.RemoveAt(pts.Count - 1); RefreshLine(world, s); }
 
-            if (overPanel || OrbitCameraController.BlocksTools || !Input.GetMouseButtonDown(0)) return;
+            if (overPanel || UIPointer.BlocksPointer || OrbitCameraController.BlocksTools || !Input.GetMouseButtonDown(0)) return;
             if (Camera.main == null) return;
             if (!Physics.Raycast(Camera.main.ScreenPointToRay(Input.mousePosition), out var hit, 20000f)) return;
 

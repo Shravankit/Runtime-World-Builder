@@ -125,7 +125,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
         void Update()
         {
             bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-            bool overUI = HeightmapImportTool.OverPanel;
+            // camera drags / wheel zoom must not start on a panel (wheel over a scroll view scrolls it instead)
+            bool overUI = UIPointer.OverUI || HeightmapImportTool.OverPanel;
 
             // ---- mouse (Unity Scene view). A drag that started in the viewport continues over panels. ----
             bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);

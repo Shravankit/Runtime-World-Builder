@@ -419,3 +419,11 @@
 /* Hover lift on cards in the right HUD */
 .card { transition-property: border-color; transition-duration: 0.15s; }
 .card:hover { border-color: rgba(0, 224, 255, 0.30); }
+
+/* ---------- Player preview mode (M / V) in the status bar ---------- */
+.rwb-root .status-mode-badge {
+    font-size: 10px; margin: 0 10px 0 0; padding: 2px 8px; border-radius: 8px;
+    background-color: rgba(0, 224, 255, 0.18); border-width: 1px; border-color: rgba(0, 224, 255, 0.55);
+    color: #7FF0FF; -unity-font-style: bold; letter-spacing: 1px;
+}
+.rwb-root .status-mode-hint { color: #DFF8FF; }

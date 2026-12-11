@@ -22,6 +22,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
         public static bool Walking { get; private set; }
         /// Player's feet while walking (used by ProceduralGrass to bend/trample grass).
         public static Vector3 FeetPosition { get; private set; }
+        /// Key hints / messages for the current mode, shown by the UI in the bottom status bar ("" = none).
+        public static string HudText { get; private set; } = "";
 
         [Header("Player")]
         [SerializeField] float eyeHeight = 1.7f;
@@ -50,10 +52,9 @@ namespace RuntimeWorldBuilder.Runtime.Features
         float savedFov, savedNear;
         string hint = "";
         float hintUntil;
-        GUIStyle hudStyle;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics() { Active = false; Walking = false; }
+        static void ResetStatics() { Active = false; Walking = false; HudText = ""; }
 
         void OnEnable() => FeatureEvents.ClearRequested += ClearMarker;
 
@@ -91,7 +92,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
             }
             if (placing && Input.GetKeyDown(KeyCode.Escape)) SetPlacing(false);
 
-            if (placing && Input.GetMouseButtonDown(0) && !OrbitCameraController.BlocksTools && !HeightmapImportTool.OverPanel)
+            if (placing && Input.GetMouseButtonDown(0) && !OrbitCameraController.BlocksTools
+                && !UIPointer.BlocksPointer && !HeightmapImportTool.OverPanel)
                 PlaceMarkerFromMouse();
 
             UpdateMarkerScale();
@@ -281,20 +283,13 @@ namespace RuntimeWorldBuilder.Runtime.Features
             return f != null && (f is TextField || f.GetFirstAncestorOfType<TextField>() != null);
         }
 
-        void OnGUI()
+        // Hints are shown by RuntimeWorldBuilderUI inside the bottom status bar (no IMGUI box covering it).
+        void LateUpdate()
         {
-            string msg = Walking ? "WASD move   |   Shift run   |   Mouse look   |   Esc or V: back to editor"
-                : placing ? "Click the terrain to place the viewpoint marker   |   V: walk it   |   M or Esc: cancel"
+            HudText = Walking ? "WASD move   ·   Shift run   ·   Mouse look   ·   Esc / V back to editor"
+                : placing ? (Time.unscaledTime < hintUntil ? hint + "   ·   " : "")
+                            + "Click terrain to place marker   ·   V walk   ·   M / Esc cancel"
                 : Time.unscaledTime < hintUntil ? hint : "";
-            if (msg.Length == 0) return;
-
-            if (hudStyle == null)
-            {
-                hudStyle = new GUIStyle(GUI.skin.box) { fontSize = 15, alignment = TextAnchor.MiddleCenter };
-                hudStyle.normal.textColor = Color.white;
-            }
-            float w = Mathf.Min(Screen.width - 40f, 720f);
-            GUI.Box(new Rect((Screen.width - w) * 0.5f, Screen.height - 56f, w, 36f), msg, hudStyle);
         }
     }
 }

@@ -159,6 +159,7 @@ namespace RuntimeWorldBuilder.Runtime.Testing
 
         bool OverUI()
         {
+            if (RuntimeWorldBuilder.Runtime.Features.UIPointer.BlocksPointer) return true;
             if (uiDocument == null || uiDocument.rootVisualElement == null)
                 return false;
 

@@ -270,7 +270,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
         // ---------------- UI pointer ----------------
         private bool IsPointerOverUI()
         {
-            if (HeightmapImportTool.OverPanel) return true;
+            // shared check: any visible panel, or a drag that started on the UI
+            if (UIPointer.BlocksPointer || HeightmapImportTool.OverPanel) return true;
             if (uiRoot == null || uiRoot.panel == null) return false;
             var p = RuntimePanelUtils.ScreenToPanel(uiRoot.panel, Input.mousePosition);
             var picked = uiRoot.panel.Pick(p);

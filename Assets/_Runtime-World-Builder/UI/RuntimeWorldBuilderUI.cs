@@ -55,6 +55,9 @@ namespace RuntimeWorldBuilder.UI
 
         // ---------- state ----------
         private bool _uiHidden;
+        private bool _playerMode;                   // M (place marker) or V (walk) active: panels hidden, status bar kept
+        private VisualElement _statusHints, _statusMode;
+        private Label _lblModeHint, _lblModeBadge;
         private ToolMode _currentMode;
         private string _sculptTool = "Raise";
         private string _waterType = "River";
@@ -115,6 +118,10 @@ namespace RuntimeWorldBuilder.UI
             _lblCoords = _root.Q<Label>("lbl-coords");
             _lblFps = _root.Q<Label>("lbl-fps");
             _btnShowUI = _root.Q<Button>("btn-show-ui");
+            _statusHints = _root.Q("status-hints");
+            _statusMode = _root.Q("status-mode");
+            _lblModeHint = _root.Q<Label>("lbl-mode-hint");
+            _lblModeBadge = _root.Q<Label>("lbl-mode-badge");
         }
 
         // =====================================================================
@@ -186,17 +193,46 @@ namespace RuntimeWorldBuilder.UI
         private void ToggleUiHidden()
         {
             _uiHidden = !_uiHidden;
-            foreach (var e in new[] { _topBar, _sidebar, _rightCluster, _statusBar, _toast })
-                e?.EnableInClassList("hidden", _uiHidden);
-            _btnShowUI?.EnableInClassList("hidden", !_uiHidden);
+            ApplyVisibility();
+        }
+
+        /// H hides everything. Player preview (M / V) hides the panels but keeps the status bar,
+        /// which then shows the player key hints instead of the editor ones.
+        private void ApplyVisibility()
+        {
+            bool panelsHidden = _uiHidden || _playerMode;
+            foreach (var e in new[] { _topBar, _sidebar, _rightCluster, _toast })
+                e?.EnableInClassList("hidden", panelsHidden);
+            _statusBar?.EnableInClassList("hidden", _uiHidden && !_playerMode);
+            _btnShowUI?.EnableInClassList("hidden", !_uiHidden || _playerMode);
+            _statusHints?.EnableInClassList("hidden", _playerMode);
+            _statusMode?.EnableInClassList("hidden", !_playerMode);
+        }
+
+        private void UpdatePlayerMode()
+        {
+            bool on = RuntimeWorldBuilder.Runtime.Features.PlayerPreviewTool.Active;
+            if (on != _playerMode)
+            {
+                _playerMode = on;
+                if (on) _root.panel?.focusController?.focusedElement?.Blur();   // no stray focus eating keys
+                ApplyVisibility();
+            }
+            if (!_playerMode) return;
+            if (_lblModeBadge != null)
+                _lblModeBadge.text = RuntimeWorldBuilder.Runtime.Features.PlayerPreviewTool.Walking ? "WALKING" : "PLACE MARKER";
+            if (_lblModeHint != null)
+                _lblModeHint.text = RuntimeWorldBuilder.Runtime.Features.PlayerPreviewTool.HudText;
         }
 
         private void Update()
         {
             if (_root == null) return;
 
-            // keyboard shortcuts (legacy Input, same as the rest of the project)
-            if (!IsTyping())
+            UpdatePlayerMode();
+
+            // keyboard shortcuts (legacy Input, same as the rest of the project); none while walking / placing
+            if (!IsTyping() && !_playerMode)
             {
                 for (int i = 0; i < Tools.Length && i < 9; i++)
                     if (Input.GetKeyDown(KeyCode.Alpha1 + i))
