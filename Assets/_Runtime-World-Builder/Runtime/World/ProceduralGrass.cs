@@ -71,6 +71,18 @@ namespace RuntimeWorldBuilder.Runtime.World
         [Tooltip("Seconds for trampled grass to spring back")]
         public float recoverTime = 6f;
 
+        [Header("Wind (overrides the material's wind values)")]
+        [Range(0f, 2f)] public float windStrength = 0.4f;
+        [Range(0f, 5f)] public float windSpeed = 1.3f;
+        [Tooltip("Gust size, 1/metres: small = big slow gusts, large = many small ones")]
+        [Range(0.005f, 0.5f)] public float windScale = 0.05f;
+        [Range(0f, 1f)] public float flutter = 0.25f;
+        [Tooltip("Wind direction in degrees (0 = +X, 90 = +Z)")]
+        [Range(0f, 360f)] public float windAngle = 19f;
+
+        /// The first enabled grass renderer in the scene (null if none), for UI and other tools.
+        public static ProceduralGrass Main { get { foreach (var g in active) if (g != null) return g; return null; } }
+
         // ------------------------------------------------------------------
         const int Stride = sizeof(float) * 12;   // 3 x float4, must match GrassInstance in the shader
 
@@ -111,6 +123,11 @@ namespace RuntimeWorldBuilder.Runtime.World
         static readonly int PushWeightId = Shader.PropertyToID("_GrassPushWeight");
         static readonly int PushCountId = Shader.PropertyToID("_GrassPushCount");
         static readonly int PushStrengthId = Shader.PropertyToID("_GrassPushStrength");
+        static readonly int WindDirId = Shader.PropertyToID("_WindDirection");
+        static readonly int WindStrengthId = Shader.PropertyToID("_WindStrength");
+        static readonly int WindSpeedId = Shader.PropertyToID("_WindSpeed");
+        static readonly int WindScaleId = Shader.PropertyToID("_WindScale");
+        static readonly int FlutterId = Shader.PropertyToID("_Flutter");
         struct Print { public Vector3 pos; public float radius, time; }
         readonly Vector4[] pushPos = new Vector4[MaxPush];
         readonly Vector4[] pushWeight = new Vector4[MaxPush];
@@ -414,6 +431,14 @@ namespace RuntimeWorldBuilder.Runtime.World
                     runtimeMaterial = new Material(shader);
                 }
             }
+            // wind is driven from here so it can be tuned at runtime (Nature page)
+            runtimeMaterial.SetFloat(WindStrengthId, windStrength);
+            runtimeMaterial.SetFloat(WindSpeedId, windSpeed);
+            runtimeMaterial.SetFloat(WindScaleId, windScale);
+            runtimeMaterial.SetFloat(FlutterId, flutter);
+            float a = windAngle * Mathf.Deg2Rad;
+            runtimeMaterial.SetVector(WindDirId, new Vector4(Mathf.Cos(a), 0f, Mathf.Sin(a), 0f));
+
             if (near.mesh == null) { near.mesh = BuildClusterMesh(bladesPerCluster, segments, 1234); MarkAll(); }
             if (far.mesh == null) { far.mesh = BuildClusterMesh(3, 1, 4321); MarkAll(); }   // 1 triangle per blade
             return true;

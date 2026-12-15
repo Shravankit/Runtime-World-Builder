@@ -70,6 +70,16 @@ namespace RuntimeWorldBuilder.Runtime.World
                         CreateChunk(new Vector2Int(x, z));
         }
 
+        /// Drops queued painting and vegetation work, so a procedural pass does not overwrite data written
+        /// directly onto the chunks. Later edits repaint only the area they touch.
+        public void CancelPendingWork()
+        {
+            pendingPaint.Clear();
+            pendingVeg.Clear();
+            vegReadyAt.Clear();
+            vegJob = null;
+        }
+
         public void DestroyAll()
         {
             foreach (var d in chunks.Values) DestroyChunkObjects(d);

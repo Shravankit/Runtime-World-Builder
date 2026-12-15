@@ -92,6 +92,7 @@ namespace RuntimeWorldBuilder.UI
             BindRoadsAndWater();
             BindChips();
             BindDirtyTracking();
+            GrassSettingsPanel.Bind(_root);
 
             SelectRailTool(startTool);
             SetSaveState(true);

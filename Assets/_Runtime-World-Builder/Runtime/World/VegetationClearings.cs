@@ -67,6 +67,14 @@ namespace RuntimeWorldBuilder.Runtime.World
 
         public static void Remove(GameObject owner) => all.RemoveAll(c => c.Owner == owner);
 
+        /// Every clearing whose owner is alive and visible.
+        public static IEnumerable<(Vector2[] line, float treeRadius, float grassRadius)> ActiveLines()
+        {
+            foreach (var c in all)
+                if (c.Owner != null && c.Owner.activeInHierarchy)
+                    yield return (c.Line, c.TreeRadius, c.GrassRadius);
+        }
+
         /// Changes whenever a clearing is added/removed or its owner is shown/hidden (lets ProceduralGrass regrow).
         public static int Signature()
         {
