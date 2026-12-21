@@ -65,6 +65,10 @@ namespace RuntimeWorldBuilder.Runtime.World
 
             int baseX = chunk.Coord.x * hLast, baseZ = chunk.Coord.y * hLast;
             var alpha = new float[hgt, w, nL];
+            int roadL = biome.roadLayer;
+            bool nearRoad = VegetationClearings.Any(Rect.MinMaxRect(
+                (baseX + ax0 * a2h) * sp, (baseZ + az0 * a2h) * sp, (baseX + ax1 * a2h) * sp, (baseZ + az1 * a2h) * sp));
+            bool roads = nearRoad && roadL >= 0 && roadL < nL;
 
             for (int az = az0; az <= az1; az++)
             {
@@ -89,6 +93,9 @@ namespace RuntimeWorldBuilder.Runtime.World
                         Mathf.Lerp(slope[lz, lx], slope[lz, lx + 1], tx),
                         Mathf.Lerp(slope[lz + 1, lx], slope[lz + 1, lx + 1], tx), tz);
 
+                    // the road's cut / fill banks are steep: paint them as gentle ground so they don't turn to rock
+                    if (nearRoad) slopeDeg *= 1f - VegetationClearings.ShoulderWeight(wx, wz, VegetationClearings.BankReach);
+
                     float sum = 0f;
                     for (int l = 0; l < nL; l++)
                     {
@@ -100,6 +107,18 @@ namespace RuntimeWorldBuilder.Runtime.World
 
                     float inv = 1f / sum;
                     for (int l = 0; l < nL; l++) alpha[oz, ox, l] *= inv;
+
+                    // road shoulder: blend toward the road layer; noise breaks the fade edge so it is never a clean line
+                    if (roads)
+                    {
+                        float r = VegetationClearings.ShoulderWeight(wx, wz);
+                        if (r > 0f)
+                        {
+                            r = Mathf.Clamp01(r + (Mathf.PerlinNoise(wx * 0.15f, wz * 0.15f) - 0.5f) * 1.2f * r * (1f - r));
+                            for (int l = 0; l < nL; l++) alpha[oz, ox, l] *= 1f - r;
+                            alpha[oz, ox, roadL] += r;
+                        }
+                    }
                 }
             }
 

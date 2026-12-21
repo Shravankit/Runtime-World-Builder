@@ -19,7 +19,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
         [Tooltip("Embankment (fill) slope below the road: metres of run per 1 m of height. 3 = about 18 degrees.")]
         [Min(1f)] public float sideSlope = 3f;
         [Tooltip("Cut slope above the road: metres of run per 1 m of height. Real cuts are steeper than fills so they reach the hillside quickly. 2 = about 27 degrees.")]
-        [Min(0.75f)] public float cutSlope = 2.5f;
+        [Min(0.75f)] public float cutSlope = 3f;
         [Tooltip("Flat strip beside the asphalt before the bank starts.")]
         public float verge = 1.5f;
         [Tooltip("The road may dig at most this deep into the ground. Smaller = road follows the terrain, no trenches.")]
@@ -27,9 +27,9 @@ namespace RuntimeWorldBuilder.Runtime.Features
         [Tooltip("The road may rise at most this high above the ground (embankment).")]
         public float maxFillHeight = 1.5f;
         [Tooltip("Length of the rounded crest at the top of a bank (metres). 0 = sharp edge.")]
-        public float crestRounding = 3f;
+        public float crestRounding = 6f;
         [Tooltip("How softly a bank rounds into the natural ground where they meet (metres of height).")]
-        public float toeRounding = 1.5f;
+        public float toeRounding = 3f;
         [Tooltip("Steepest slope allowed anywhere around the road after it is built (degrees). Steeper ground slumps down like loose soil, so no walls or cliffs are left.")]
         [Range(20f, 60f)] public float maxBankAngle = 33f;
 

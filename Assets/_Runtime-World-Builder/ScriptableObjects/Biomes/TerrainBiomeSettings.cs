@@ -55,5 +55,8 @@ namespace RuntimeWorldBuilder.SO.Biomes
     {
         public int alphamapResolution = 256;
         public TerrainBiomeRule[] layers;
+
+        [Tooltip("Index into layers painted under and beside roads (dirt / gravel), fading softly into the ground. -1 = off.")]
+        public int roadLayer = -1;
     }
 }

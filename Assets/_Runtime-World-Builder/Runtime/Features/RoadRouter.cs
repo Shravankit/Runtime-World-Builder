@@ -193,19 +193,23 @@ namespace RuntimeWorldBuilder.Runtime.Features
             int n = p.Count;
             if (n < 3) return;
             float maxTurn = spacing / minRadius;               // radians between consecutive samples
-            for (int pass = 0; pass < 80; pass++)
+            var fix = new bool[n];
+            for (int pass = 0; pass < 400; pass++)
             {
                 bool any = false;
+                System.Array.Clear(fix, 0, n);
                 for (int i = 1; i < n - 1; i++)
                 {
                     Vector2 d0 = p[i] - p[i - 1], d1 = p[i + 1] - p[i];
                     if (d0.sqrMagnitude < 1e-6f || d1.sqrMagnitude < 1e-6f) continue;
-                    float turn = Vector2.Angle(d0, d1) * Mathf.Deg2Rad;
-                    if (turn <= maxTurn) continue;
-                    p[i] = Vector2.Lerp(p[i], (p[i - 1] + p[i + 1]) * 0.5f, 0.5f);
+                    if (Vector2.Angle(d0, d1) * Mathf.Deg2Rad <= maxTurn) continue;
+                    // relax the whole bend, not just the kinked sample: moving one point alone leaves a pinch
+                    for (int k = Mathf.Max(1, i - 2); k <= Mathf.Min(n - 2, i + 2); k++) fix[k] = true;
                     any = true;
                 }
                 if (!any) break;
+                for (int i = 1; i < n - 1; i++)
+                    if (fix[i]) p[i] = Vector2.Lerp(p[i], (p[i - 1] + p[i + 1]) * 0.5f, 0.5f);
             }
         }
 

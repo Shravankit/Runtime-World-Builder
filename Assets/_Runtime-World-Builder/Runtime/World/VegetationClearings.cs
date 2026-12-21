@@ -10,6 +10,8 @@ namespace RuntimeWorldBuilder.Runtime.World
     public static class VegetationClearings
     {
         const float BucketSize = 16f;
+        public const float ShoulderSoftness = 4f;   // dirt / thinning grass fade continues this far past the tree clearance
+        public const float BankReach = 20f;   // how far past the tree clearance the road's dug banks can reach
 
         sealed class Clearing
         {
@@ -33,7 +35,7 @@ namespace RuntimeWorldBuilder.Runtime.World
             if (owner == null || line == null || line.Count < 2) return;
             Remove(owner);
 
-            float reach = Mathf.Max(treeRadius, grassRadius);
+            float reach = Mathf.Max(treeRadius, grassRadius) + BankReach;   // painter looks this far out (see ShoulderWeight)
             var c = new Clearing
             {
                 Owner = owner,
@@ -118,6 +120,31 @@ namespace RuntimeWorldBuilder.Runtime.World
                 }
             }
             return false;
+        }
+
+        /// 0..1 how much of the road's shoulder texture belongs here: 1 out to the asphalt edge (grass radius),
+        /// easing to 0 at the tree clearance edge (+ extra metres, at most BankReach). Used by TerrainPainter so roads blend into the ground.
+        public static float ShoulderWeight(float wx, float wz, float extra = ShoulderSoftness)
+        {
+            var p = new Vector2(wx, wz);
+            var key = Bucket(p);
+            float best = 0f;
+            foreach (var c in all)
+            {
+                if (c.Owner == null || !c.Owner.activeInHierarchy || !c.Bounds.Contains(p)) continue;
+                if (!c.Buckets.TryGetValue(key, out var segs)) continue;
+
+                float d2 = float.MaxValue;
+                foreach (int i in segs)
+                {
+                    Vector2 a = c.Line[i], ab = c.Line[i + 1] - a;
+                    float t = ab.sqrMagnitude > 1e-8f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude) : 0f;
+                    d2 = Mathf.Min(d2, (a + ab * t - p).sqrMagnitude);
+                }
+                float w = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(c.GrassRadius, c.TreeRadius + extra, Mathf.Sqrt(d2)));
+                best = Mathf.Max(best, w);
+            }
+            return best;
         }
 
         static void Prune() => all.RemoveAll(c => c.Owner == null);
