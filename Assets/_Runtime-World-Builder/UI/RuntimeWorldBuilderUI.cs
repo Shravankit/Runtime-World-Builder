@@ -383,7 +383,7 @@ namespace RuntimeWorldBuilder.UI
                     SetStatusMessage(TabHint(ToolMode.Sculpt));
                 },
                 ("btn-tool-hill", "Raise"), ("btn-tool-valley", "Lower"), ("btn-tool-smooth", "Smooth"),
-                ("btn-tool-flatten", "Flatten"), ("btn-tool-erosion", "Erosion"));
+                ("btn-tool-flatten", "Flatten"), ("btn-tool-erosion", "Erosion"), ("btn-tool-hydraulic", "Hydraulic"));
 
             foreach (var n in new[] { "sld-brush-radius", "sld-brush-strength" })
                 _root.Q<Slider>(n)?.RegisterValueChangedCallback(_ => RefreshActiveDetail());

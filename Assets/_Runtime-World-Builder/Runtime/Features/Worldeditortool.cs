@@ -26,7 +26,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
     ///   Esc                    deselect / leave edit mode       Ctrl+Z undoes any of these
     public class WorldEditorTool : MonoBehaviour
     {
-        private enum Mode { None, Stamp, Road, River, Lake, Pond, Hill, Valley, Flatten, Smooth, Erosion }
+        private enum Mode { None, Stamp, Road, River, Lake, Pond, Hill, Valley, Flatten, Smooth, Erosion, Hydraulic }
 
         [Header("Feature Materials")]
         [SerializeField] private FeatureMaterials materials = new();
@@ -51,6 +51,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
         [SerializeField] private float raiseMetersPerSecond = 25f;
         [Tooltip("Slopes steeper than this are eroded down.")]
         [SerializeField] private float erosionTalusDegrees = 30f;
+        [Tooltip("Rain Erode: raindrops per square metre per second at strength 1.")]
+        [SerializeField] private float rainDropletsPerM2 = 0.5f;
 
         [Header("References")]
         [SerializeField] private HeightmapPlacer stamper;
@@ -230,6 +232,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 case "Flatten": SetMode(Mode.Flatten); break;
                 case "Smooth": SetMode(Mode.Smooth); break;
                 case "Erosion": SetMode(Mode.Erosion); break;
+                case "Hydraulic": SetMode(Mode.Hydraulic); break;
                 case "Road": SetMode(Mode.Road); break;
                 case "River": SetMode(Mode.River); break;
                 case "Lake": SetMode(Mode.Lake); break;
@@ -251,7 +254,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
         }
 
         private static bool IsBrush(Mode m) =>
-            m == Mode.Hill || m == Mode.Valley || m == Mode.Flatten || m == Mode.Smooth || m == Mode.Erosion;
+            m == Mode.Hill || m == Mode.Valley || m == Mode.Flatten || m == Mode.Smooth || m == Mode.Erosion || m == Mode.Hydraulic;
 
         private bool IsPathMode => mode == Mode.Road || mode == Mode.River;
 
@@ -555,6 +558,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 Mode.Valley => "Lower",
                 Mode.Flatten => "Flatten",
                 Mode.Smooth => "Smooth",
+                Mode.Hydraulic => "Rain Erosion",
                 _ => "Erosion"
             });
 
@@ -621,6 +625,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
                     }
                 case Mode.Smooth:
                 case Mode.Erosion:
+                case Mode.Hydraulic:
                     {
                         // neighbours need an untouched copy of the heights, so snapshot the brush area first
                         int gx0 = Mathf.FloorToInt(min.x / sp) - 3, gz0 = Mathf.FloorToInt(min.y / sp) - 3;
@@ -648,6 +653,23 @@ namespace RuntimeWorldBuilder.Runtime.Features
                                 for (int dj = -2; dj <= 2; dj++)
                                     for (int di = -2; di <= 2; di++) { sum += Get(ci + di, cj + dj, cur); n++; }
                                 return Mathf.Lerp(cur, sum / n, w * rate);
+                            });
+                        }
+                        else if (mode == Mode.Hydraulic)
+                        {
+                            // rain on the snapshot, then blend the eroded result in by brush weight.
+                            // Droplet count scales with brush area and strength, so a bigger / stronger brush rains harder.
+                            var eroded = (float[])grid.Clone();
+                            int drops = Mathf.CeilToInt(Mathf.PI * r * r * rainDropletsPerM2 * brushStrength * dt);
+                            HydraulicErosion.Run(eroded, gw, gh, drops, maxH / sp, new System.Random(Time.frameCount));
+                            world.ModifyHeights("Rain Erosion", min, max, (wx, wz, cur) =>
+                            {
+                                float w = BrushWeight(wx - c.x, wz - c.y);
+                                if (w <= 0f) return cur;
+                                int ci = Mathf.RoundToInt(wx / sp) - gx0, cj = Mathf.RoundToInt(wz / sp) - gz0;
+                                if (ci < 0 || cj < 0 || ci >= gw || cj >= gh) return cur;
+                                float e = eroded[cj * gw + ci];
+                                return float.IsNaN(e) ? cur : cur + (e - grid[cj * gw + ci]) * w;   // apply only the change
                             });
                         }
                         else
@@ -686,6 +708,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 Mode.Valley => new Color(1f, 0.4f, 0.35f),
                 Mode.Flatten => new Color(0.4f, 0.7f, 1f),
                 Mode.Smooth => new Color(0.8f, 0.6f, 1f),
+                Mode.Hydraulic => new Color(0.3f, 0.85f, 1f),
                 _ => new Color(1f, 0.8f, 0.3f)
             };
             brushRing.startColor = brushRing.endColor = col;

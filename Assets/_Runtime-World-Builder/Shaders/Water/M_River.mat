@@ -29,14 +29,14 @@ Material:
     - _DepthDistance: 2.5
     - _EdgeSoftness: 0.25
     - _FlowSpeed: 10
-    - _FoamAmount: 1
-    - _FoamDistance: 0.7
+    - _FoamAmount: 0.45
+    - _FoamDistance: 0.4
     - _FoamNoiseScale: 1.4
     - _Mode: 0
     - _ReflectionStrength: 1
     - _Refraction: 0.06
-    - _RippleScale: 0.35
-    - _RippleStrength: 1.2
+    - _RippleScale: 0.25
+    - _RippleStrength: 0.7
     - _SpecPower: 500
     - _SunSpec: 1.5
     - _Width: 24

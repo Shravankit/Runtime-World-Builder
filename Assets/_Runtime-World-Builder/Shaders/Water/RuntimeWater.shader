@@ -38,6 +38,7 @@ Shader "RuntimeWorldBuilder/Water"
             #pragma vertex vert
             #pragma fragment frag
             #pragma target 3.5
+            #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -53,6 +54,8 @@ Shader "RuntimeWorldBuilder/Water"
                 float _FoamDistance, _FoamNoiseScale, _FoamAmount;
             CBUFFER_END
 
+            float _RainAmount;      // global, 0..1, set by WeatherSystem: raindrop rings on the surface
+
             struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; };
             struct Varyings
             {
@@ -60,6 +63,7 @@ Shader "RuntimeWorldBuilder/Water"
                 float3 posWS : TEXCOORD0;
                 float2 uv : TEXCOORD1;
                 float4 screenPos : TEXCOORD2;
+                float fogFactor : TEXCOORD3;
             };
 
             Varyings vert(Attributes IN)
@@ -70,6 +74,7 @@ Shader "RuntimeWorldBuilder/Water"
                 o.posWS = v.positionWS;
                 o.screenPos = v.positionNDC;
                 o.uv = IN.uv;
+                o.fogFactor = ComputeFogFactor(v.positionCS.z);
                 return o;
             }
 
@@ -102,6 +107,23 @@ Shader "RuntimeWorldBuilder/Water"
                 const float e = 0.03;
                 float h0 = fbm(p);
                 return float2(fbm(p + float2(e, 0)) - h0, fbm(p + float2(0, e)) - h0) / e;
+            }
+
+            // Raindrop rings: the surface is split into cells, each holding one drop impact that repeats at a random phase.
+            // A ring expands from the impact point and fades; we return its slope (gradient) to bend the normal.
+            float2 RainRings(float2 p, float t)
+            {
+                float2 cell = floor(p);
+                float2 f = frac(p) - 0.5;
+                float rnd = hash21(cell);
+                float phase = frac(t * 1.3 + rnd);                                       // 0 = impact .. 1 = gone
+                float2 off = (float2(hash21(cell + 3.1), hash21(cell + 7.7)) - 0.5) * 0.5; // impact point inside the cell
+                float2 d = f - off;
+                float r = length(d) + 1e-4;
+                float ringR = phase * 0.45;
+                float x = (r - ringR) * 25.0;
+                float wave = sin(x * 3.14159) * exp(-x * x) * (1.0 - phase);           // a single crest that fades out
+                return d / r * wave;
             }
 
             float3 SkyReflection(float3 R)
@@ -154,6 +176,17 @@ Shader "RuntimeWorldBuilder/Water"
                 float2 g = lerp(RippleGrad(p2 * _RippleScale), RippleGrad(p1 * _RippleScale), w1);
                 float2 g2 = lerp(RippleGrad(p2 * _RippleScale * 3.1), RippleGrad(p1 * _RippleScale * 3.1), w1);
                 g = (g + g2 * 0.35) * _RippleStrength * 0.25;
+                // far water looks calm: fine ripples only alias into noise in the distance
+                float dist = length(posWS - _WorldSpaceCameraPos);
+                g *= lerp(1.0, 0.2, saturate(dist / 150.0));
+
+                // rain rings, two overlapping grids so the drops don't line up; only near the camera
+                if (_RainAmount > 0.01)
+                {
+                    float2 rg = RainRings(posWS.xz * 1.5, _Time.y) + RainRings(posWS.xz * 1.5 + 17.3, _Time.y + 0.37);
+                    // rings are round, so it doesn't matter that rivers apply g in their own flow frame
+                    g += rg * _RainAmount * 0.6 * saturate(1.0 - dist / 60.0);
+                }
                 float3 n = normalize(up - (Tt * g.x + Bt * g.y));
 
                 // ---------- depth ----------
@@ -196,6 +229,7 @@ Shader "RuntimeWorldBuilder/Water"
 
                 float alpha = saturate(diff / max(_EdgeSoftness, 0.01));
                 alpha = saturate(max(alpha, foam * 0.8));
+                col = MixFog(col, i.fogFactor);      // otherwise water glows through fog and rain haze
                 return half4(col, alpha);
             }
             ENDHLSL

@@ -97,6 +97,7 @@
                             <ui:Button name="btn-tool-smooth" tooltip="Soften bumps" class="tile"><ui:VisualElement class="tile-icon icon-smooth" /><ui:Label text="Smooth" class="tile-lbl" /></ui:Button>
                             <ui:Button name="btn-tool-flatten" tooltip="Level the ground to one height" class="tile"><ui:VisualElement class="tile-icon icon-flatten" /><ui:Label text="Flatten" class="tile-lbl" /></ui:Button>
                             <ui:Button name="btn-tool-erosion" tooltip="Weather steep slopes naturally" class="tile"><ui:VisualElement class="tile-icon icon-rock" /><ui:Label text="Erode" class="tile-lbl" /></ui:Button>
+                            <ui:Button name="btn-tool-hydraulic" tooltip="Rain carves gullies and fills valleys with soil" class="tile"><ui:VisualElement class="tile-icon icon-river" /><ui:Label text="Rain" class="tile-lbl" /></ui:Button>
                         </ui:VisualElement>
 
                         <ui:Label text="BRUSH" class="section-title" />
@@ -333,6 +334,14 @@
                             <ui:Button name="btn-edit-chunk" tooltip="Test edit on chunk 0,0" text="Test edit" class="btn btn--soft btn-end" />
                         </ui:VisualElement>
                         <ui:Label name="lbl-tester-status" text="" class="note" />
+
+                        <ui:Label text="SKY &amp; WEATHER" class="section-title" />
+                        <ui:Slider name="sld-time-of-day" label="Time (h)" low-value="0" high-value="24" value="13" show-input-field="true" class="field" />
+                        <ui:Toggle name="tgl-day-cycle" label="Run day cycle" class="chip" />
+                        <ui:Slider name="sld-rain" label="Rain" low-value="0" high-value="1" value="0" show-input-field="true" class="field" />
+                        <ui:Slider name="sld-fog" label="Fog" low-value="0" high-value="1" value="0.1" show-input-field="true" class="field" />
+                        <ui:Toggle name="tgl-rain-erodes" label="Rain shapes terrain" tooltip="Rain slowly carves gullies around the camera. Each pass can be undone." class="chip" />
+                        <ui:Label text="Rain wets the ground; it dries slowly after." class="note" />
 
                         <ui:Label text="PLAYER PREVIEW" class="section-title" />
                         <ui:Button name="btn-place-marker" tooltip="Click the terrain to set where you spawn (M)" text="Set spawn point" class="btn btn--soft btn-full" />
