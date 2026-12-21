@@ -5,16 +5,16 @@ Shader "RuntimeWorldBuilder/ProceduralGrass"
     Properties
     {
         [Header(Colour)]
-        _BaseColor ("Root Colour", Color) = (0.07, 0.17, 0.04, 1)
-        _TipColor ("Tip Colour", Color) = (0.42, 0.62, 0.18, 1)
-        _DryColor ("Dry Colour", Color) = (0.72, 0.64, 0.32, 1)
-        _DryAmount ("Dry Amount", Range(0, 1)) = 0.55
-        _ColorVariation ("Per-blade Variation", Range(0, 0.5)) = 0.18
+        _BaseColor ("Root Colour", Color) = (0.10, 0.16, 0.05, 1)
+        _TipColor ("Tip Colour", Color) = (0.60, 0.62, 0.22, 1)
+        _DryColor ("Dry Colour", Color) = (0.86, 0.62, 0.26, 1)
+        _DryAmount ("Dry Amount", Range(0, 1)) = 0.7
+        _ColorVariation ("Per-blade Variation", Range(0, 0.5)) = 0.22
         _AOStrength ("Root Occlusion", Range(0, 1)) = 0.65
 
         [Header(Lighting)]
         _NormalBlend ("Terrain Normal Blend", Range(0, 1)) = 0.65
-        _Translucency ("Translucency", Range(0, 3)) = 1.0
+        _Translucency ("Translucency", Range(0, 3)) = 1.8
         _Specular ("Specular", Range(0, 1)) = 0.12
         _Smoothness ("Specular Tightness", Range(4, 128)) = 32
 

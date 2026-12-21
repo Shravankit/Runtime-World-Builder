@@ -24,17 +24,17 @@ namespace RuntimeWorldBuilder.Runtime.World
         [Range(0f, 1f)] public float minLayerWeight = 0.35f;
         [Range(0f, 90f)] public float maxSlope = 40f;
         [Tooltip("Blade clusters per square metre near the camera")]
-        [Range(0.5f, 30f)] public float density = 8f;
+        [Range(0.5f, 30f)] public float density = 12f;
         [Tooltip("Size of grass patches in metres")]
         public float patchSize = 18f;
-        [Range(0f, 1f)] public float patchiness = 0.4f;
+        [Range(0f, 1f)] public float patchiness = 0.25f;
 
         [Header("Blade shape")]
-        public Vector2 heightRange = new(0.35f, 0.8f);
-        public Vector2 widthRange = new(0.8f, 1.25f);
+        public Vector2 heightRange = new(0.7f, 1.4f);  // tall, waist-high meadow grass
+        public Vector2 widthRange = new(0.9f, 1.3f);
         [Range(1, 6)] public int bladesPerCluster = 4;
-        [Range(1, 8)] public int segments = 4;
-        public float bladeWidth = 0.06f;
+        [Range(1, 8)] public int segments = 5;
+        public float bladeWidth = 0.07f;
 
         [Header("Rendering")]
         public float drawDistance = 110f;
@@ -72,11 +72,11 @@ namespace RuntimeWorldBuilder.Runtime.World
         public float recoverTime = 6f;
 
         [Header("Wind (overrides the material's wind values)")]
-        [Range(0f, 2f)] public float windStrength = 0.4f;
-        [Range(0f, 5f)] public float windSpeed = 1.3f;
+        [Range(0f, 2f)] public float windStrength = 0.8f;
+        [Range(0f, 5f)] public float windSpeed = 1.8f;
         [Tooltip("Gust size, 1/metres: small = big slow gusts, large = many small ones")]
-        [Range(0.005f, 0.5f)] public float windScale = 0.05f;
-        [Range(0f, 1f)] public float flutter = 0.25f;
+        [Range(0.005f, 0.5f)] public float windScale = 0.025f;  // big rolling gusts sweeping across the field
+        [Range(0f, 1f)] public float flutter = 0.35f;
         [Tooltip("Wind direction in degrees (0 = +X, 90 = +Z)")]
         [Range(0f, 360f)] public float windAngle = 19f;
 
@@ -561,8 +561,9 @@ namespace RuntimeWorldBuilder.Runtime.World
                     float cover = w * Mathf.Lerp(1f, Mathf.Clamp01(patch * 1.6f), patchiness);
                     cover *= Mathf.InverseLerp(minUp, fadeUp, normal.y) * 0.5f + 0.5f;   // thin out near max slope
                     float p = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(minLayerWeight * 0.6f, Mathf.Min(1f, minLayerWeight * 1.6f), cover));
-                    if (accept > p) continue;
-                    if (clearings && VegetationClearings.BlocksGrass(wx, wz)) continue;
+                    // near roads the grass thins out and gets shorter across the dirt shoulder instead of stopping at a line
+                    if (clearings) p *= 1f - VegetationClearings.ShoulderWeight(wx, wz);
+                    if (p <= 0f || accept > p) continue;
 
                     float y = td.GetInterpolatedHeight(nx, nz) + to.y;
                     float height = Mathf.Lerp(heightRange.x, heightRange.y, hr) * Mathf.Lerp(0.55f, 1f, p);
