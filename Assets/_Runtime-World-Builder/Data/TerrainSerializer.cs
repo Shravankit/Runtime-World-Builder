@@ -46,7 +46,19 @@ namespace RuntimeWorldBuilder.Data
             Debug.Log($"Terrain saved: {data.chunks.Count} chunk files, {data.stamps.Count} stamps -> {dir}");
         }
 
+        /// <summary>
+        /// Writes one chunk as magic + resolution + deflated 16-bit heights. Written to a .tmp file and then swapped in,
+        /// so a crash mid-write leaves the previous good file instead of a truncated one.
+        /// </summary>
         static void WriteChunk(string path, float[,] h, int res)
+        {
+            string tmp = path + ".tmp";
+            WriteChunkFile(tmp, h, res);
+            if (File.Exists(path)) File.Replace(tmp, path, null);
+            else File.Move(tmp, path);
+        }
+
+        static void WriteChunkFile(string path, float[,] h, int res)
         {
             var u = new ushort[res * res];
             for (int z = 0; z < res; z++)

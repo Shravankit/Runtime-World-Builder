@@ -70,7 +70,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 if (!typing)
                 {
                     var f = panel.focusController?.focusedElement as VisualElement;
-                    typing = f != null && (f is TextField || f.GetFirstAncestorOfType<TextField>() != null);
+                    // any text-like input: TextField AND the number boxes on sliders (FloatField / IntegerField)
+                    for (var e = f; e != null && !typing; e = e.parent) typing = e.ClassListContains(TextInputBaseField<string>.ussClassName);
                 }
             }
             OverUI = over;
