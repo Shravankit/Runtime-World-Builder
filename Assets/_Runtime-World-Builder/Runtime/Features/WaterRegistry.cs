@@ -99,6 +99,17 @@ namespace RuntimeWorldBuilder.Runtime.Features
         public Material Bridge => bridge != null ? bridge : bridge = Make(new Color(0.55f, 0.55f, 0.52f), false);
         public Material Water => water != null ? water : water = MakeWater(false);
         public Material Lake => lake != null ? lake : lake = MakeWater(true);
+        public Material waterfall;
+        /// Falling-water sheet: the inspector material, else one made from Resources/Waterfall.shader.
+        public Material Waterfall
+        {
+            get
+            {
+                if (waterfall != null) return waterfall;
+                var sh = Resources.Load<Shader>("Waterfall");
+                return waterfall = sh != null && sh.isSupported ? new Material(sh) : MakeWater(false);
+            }
+        }
 
         static Material MakeWater(bool still)
         {

@@ -1,0 +1,16 @@
+using UnityEditor;
+
+namespace RuntimeWorldBuilder.EditorTools
+{
+    /// Menu entries that run the runtime systems' assert-based self-checks.
+    public static class SelfChecks
+    {
+        /// <summary>Runs the rain-erosion self-check. Results and any failed asserts go to the Console.</summary>
+        [MenuItem("Tools/Runtime World Builder/Self-Checks/Hydraulic Erosion")]
+        static void Hydraulic() => Runtime.Features.HydraulicErosion.SelfCheck();
+
+        /// <summary>Runs the waterfall-detection self-check. Results and any failed asserts go to the Console.</summary>
+        [MenuItem("Tools/Runtime World Builder/Self-Checks/Waterfalls")]
+        static void Waterfalls() => Runtime.Features.WaterBuilder.SelfCheckFalls();
+    }
+}
