@@ -135,6 +135,11 @@ namespace RuntimeWorldBuilder.Runtime.World
             treeBuffer.Clear();
             int dRes = veg.detailResolution;
 
+            // props are rebuilt with the rest of the vegetation (terrain edits move the ground under them)
+            var oldProps = terrain.transform.Find(PropRootName);
+            if (oldProps != null) Object.Destroy(oldProps.gameObject);
+            Transform propRoot = null;
+
             for (int i = 0; i < veg.vegetationRules.Length; i++)
             {
                 var r = veg.vegetationRules[i];
@@ -145,6 +150,22 @@ namespace RuntimeWorldBuilder.Runtime.World
                 {
                     PlaceTrees(r, sampler, s.chunkSize, H, slope, proto.treeIdx[i], rng, treeBuffer, veg.maxTreesPerChunk,
                         cleared ? origin : (Vector2?)null);
+                }
+                else if (r.vegetationKind == VegetationKind.Prop && r.prefab != null && r.biomeLayerIndex < nL)
+                {
+                    if (propRoot == null)
+                    {
+                        propRoot = new GameObject(PropRootName).transform;
+                        propRoot.SetParent(terrain.transform, false);
+                    }
+                    var it = PlaceProps(r, sampler, s, o3, H, slope, rng, propRoot, veg.maxPropsPerChunk,
+                        cleared ? origin : (Vector2?)null);
+                    while (true)
+                    {
+                        if (terrain == null) yield break;
+                        if (!it.MoveNext()) break;
+                        yield return null;
+                    }
                 }
                 else if (proto.detailIdx[i] >= 0)
                 {
@@ -165,6 +186,8 @@ namespace RuntimeWorldBuilder.Runtime.World
             if (proto.trees.Length > 0)
                 td.SetTreeInstances(treeBuffer.ToArray(), true);   // snapToHeightmap: y follows the terrain
             treeBuffer.Clear();
+            // props never move once placed: merge their meshes into a few draw calls
+            if (propRoot != null && propRoot.childCount > 0) StaticBatchingUtility.Combine(propRoot.gameObject);
             // no terrain.Flush(): it forces a heavy sync. Call it yourself only if you need colliders immediately.
         }
 
@@ -287,6 +310,81 @@ namespace RuntimeWorldBuilder.Runtime.World
                         color = Color.white,
                         lightmapColor = Color.white,
                     });
+                }
+        }
+
+        // ---------- props: same jittered grid + filters as trees, but spawned as GameObjects ----------
+        const string PropRootName = "Props";
+        const int PropsPerSlice = 25;       // Instantiate is the expensive part: spread it over frames
+
+        /// <summary>
+        /// Places one prop rule in a chunk. Candidate points come from a jittered grid (spacing from density),
+        /// then pass the same height / slope / biome-weight / road-clearing filters as trees.
+        /// Buildings (footprintRadius &gt; 0) sit upright on the lowest ground under their footprint;
+        /// small props tilt toward the ground normal by alignToSlope. Yields every few spawns.
+        /// </summary>
+        static IEnumerator PlaceProps(VegetationRule r, Sampler sampler, TerrainSettings s, Vector3 chunkOrigin,
+            float[,] H, float[,] slope, System.Random rng, Transform parent, int maxProps, Vector2? clearOrigin)
+        {
+            if (r.density <= 0f || maxProps <= 0) yield break;
+            float chunkSize = s.chunkSize;
+            float step = Mathf.Sqrt(10000f / r.density);          // density is per hectare
+            int n = Mathf.Max(1, Mathf.CeilToInt(chunkSize / step));
+            float cell = chunkSize / n;
+            float minH = r.minHeight01, maxH = r.EffMaxHeight01, maxSlope = r.EffMaxSlope, power = r.EffWeightPower;
+            var ws = r.EffWidthScale; var hs = r.EffHeightScale;
+            float foot = Mathf.Max(0f, r.footprintRadius) / chunkSize;   // footprint in 0..1 chunk units
+            float e = 1f / Mathf.Max(1, s.heightmapResolution - 1);       // one heightmap cell, for the normal
+            int placed = 0;
+
+            for (int gz = 0; gz < n; gz++)
+                for (int gx = 0; gx < n; gx++)
+                {
+                    // always consume the RNG so results don't shift when filters change
+                    float jx = (float)rng.NextDouble(), jz = (float)rng.NextDouble();
+                    float accept = (float)rng.NextDouble();
+                    float yaw = (float)rng.NextDouble() * 360f;
+                    float wScale = Mathf.Lerp(ws.x, ws.y, (float)rng.NextDouble());
+                    float hScale = Mathf.Lerp(hs.x, hs.y, (float)rng.NextDouble());
+                    if (placed >= maxProps) continue;
+
+                    float nx = (gx + jx) * cell / chunkSize, nz = (gz + jz) * cell / chunkSize;
+                    // keep the whole footprint inside this chunk, or neighbours could stack buildings on the seam
+                    if (nx < foot || nz < foot || nx > 1f - foot || nz > 1f - foot) continue;
+                    if (clearOrigin.HasValue &&
+                        VegetationClearings.BlocksTree(clearOrigin.Value.x + nx * chunkSize, clearOrigin.Value.y + nz * chunkSize))
+                        continue;
+
+                    float h01 = Bilinear(H, nx, nz);
+                    if (h01 < minH || h01 > maxH) continue;
+                    float slopeDeg = Bilinear(slope, nx, nz);
+                    if (slopeDeg > maxSlope) continue;
+                    float w = sampler.Weight(r.biomeLayerIndex, nx, nz, h01, slopeDeg);
+                    if (w < r.minLayerWeight || accept > Mathf.Pow(w, power)) continue;
+
+                    Quaternion rot;
+                    if (foot > 0f)
+                    {
+                        // building: lowest of centre + 4 footprint edges, so no corner hangs in the air
+                        h01 = Mathf.Min(h01, Mathf.Min(Mathf.Min(Bilinear(H, nx - foot, nz), Bilinear(H, nx + foot, nz)),
+                                                       Mathf.Min(Bilinear(H, nx, nz - foot), Bilinear(H, nx, nz + foot))));
+                        rot = Quaternion.Euler(0f, yaw, 0f);
+                    }
+                    else
+                    {
+                        // ground normal from height differences one cell either side
+                        float dx = (Bilinear(H, nx + e, nz) - Bilinear(H, nx - e, nz)) * s.maxHeight;
+                        float dz = (Bilinear(H, nx, nz + e) - Bilinear(H, nx, nz - e)) * s.maxHeight;
+                        var normal = new Vector3(-dx, 2f * e * chunkSize, -dz).normalized;
+                        var up = Vector3.Slerp(Vector3.up, normal, r.alignToSlope);
+                        rot = Quaternion.FromToRotation(Vector3.up, up) * Quaternion.Euler(0f, yaw, 0f);
+                    }
+
+                    var pos = chunkOrigin + new Vector3(nx * chunkSize, h01 * s.maxHeight - r.sinkDepth, nz * chunkSize);
+                    var go = Object.Instantiate(r.prefab, pos, rot, parent);
+                    go.transform.localScale = Vector3.Scale(go.transform.localScale, new Vector3(wScale, hScale, wScale));
+                    placed++;
+                    if (placed % PropsPerSlice == 0) yield return null;
                 }
         }
 

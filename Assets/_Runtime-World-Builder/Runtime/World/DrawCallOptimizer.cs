@@ -37,6 +37,10 @@ namespace RuntimeWorldBuilder.Runtime.World
         public float maxTreeBillboardDistance = 80f;
         [Tooltip("Max distance trees are drawn at all (0 = leave as is).")]
         public float maxTreeDistance = 1500f;
+        [Tooltip("Global LOD bias. Lower = models switch to cheaper LODs closer to the camera. " +
+                 "Trees are LODGroup prefabs, so this (not billboard distance) decides their cost: " +
+                 "2 drew 11M triangles, 0.7 draws ~0.3M. 0 = leave the Quality setting alone.")]
+        [Range(0f, 2f)] public float lodBias = 0.7f;
 
         [Header("Features (roads / rivers / water)")]
         [Tooltip("Names of the parent objects that hold generated features.")]
@@ -56,6 +60,12 @@ namespace RuntimeWorldBuilder.Runtime.World
 
         [Header("Debug keys (F7 trees/grass, F8 terrain instancing)")]
         public bool debugKeys = true;
+
+        /// <summary>Applies the LOD bias once; Quality settings would otherwise keep their (high) default.</summary>
+        void Start()
+        {
+            if (lodBias > 0f) QualitySettings.lodBias = lodBias;
+        }
 
         void Update()
         {

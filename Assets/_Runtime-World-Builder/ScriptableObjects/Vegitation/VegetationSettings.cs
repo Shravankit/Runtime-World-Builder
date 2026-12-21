@@ -7,7 +7,9 @@ namespace RuntimeWorldBuilder.SO.Vegetation
     {
         Tree,
         GrassMesh,
-        GrassTexture
+        GrassTexture,
+        /// Rocks, ruins, buildings: real GameObjects with colliders (not terrain trees).
+        Prop
     }
 
     [Serializable]
@@ -41,6 +43,15 @@ namespace RuntimeWorldBuilder.SO.Vegetation
         public Color dryColor = new(0.6f, 0.55f, 0.25f);      // grass
         [Range(0f, 1f)] public float noiseSpread = 0.4f;      // grass patchiness
 
+        [Header("Prop only")]
+        [Tooltip("Building / big prop: ground radius (m). Placed upright on the LOWEST point under it, so it never floats. " +
+                 "0 = small prop (uses Align To Slope instead).")]
+        public float footprintRadius = 0f;
+        [Tooltip("Small props: 0 = always upright, 1 = fully tilted to the ground (rocks).")]
+        [Range(0f, 1f)] public float alignToSlope = 0.6f;
+        [Tooltip("Metres pushed into the ground (hides gaps under rocks / foundations).")]
+        public float sinkDepth = 0.2f;
+
         // ---- Effective values ----
         // Array elements added in the inspector can serialize as 0 (field initializers are not run),
         // which silently disabled all vegetation. The populator reads these instead of the raw fields.
@@ -65,6 +76,8 @@ namespace RuntimeWorldBuilder.SO.Vegetation
         [Header("Performance caps")]
         [Tooltip("Hard cap on trees per chunk")]
         [Range(100, 5000)] public int maxTreesPerChunk = 1500;
+        [Tooltip("Hard cap on props per rule per chunk (each prop is a GameObject).")]
+        [Range(0, 1000)] public int maxPropsPerChunk = 150;
         [Tooltip("Hard cap on grass blades per detail cell. This is the biggest GPU cost, keep it 2-6.")]
         [Range(1, 16)] public int maxDetailPerCell = 4;
 
