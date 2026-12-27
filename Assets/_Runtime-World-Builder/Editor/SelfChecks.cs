@@ -12,5 +12,9 @@ namespace RuntimeWorldBuilder.EditorTools
         /// <summary>Runs the waterfall-detection self-check. Results and any failed asserts go to the Console.</summary>
         [MenuItem("Tools/Runtime World Builder/Self-Checks/Waterfalls")]
         static void Waterfalls() => Runtime.Features.WaterBuilder.SelfCheckFalls();
+
+        /// <summary>Runs the road-curve self-check (no curve tighter than the minimum radius). Results go to the Console.</summary>
+        [MenuItem("Tools/Runtime World Builder/Self-Checks/Road Curves")]
+        static void RoadCurves() => Runtime.Features.RoadRouter.SelfCheckFillet();
     }
 }

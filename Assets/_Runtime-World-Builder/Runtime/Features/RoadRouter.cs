@@ -32,16 +32,210 @@ namespace RuntimeWorldBuilder.Runtime.Features
             var rough = new List<Vector2> { control[0] };
             for (int i = 0; i < control.Count - 1; i++)
             {
-                var seg = RouteSegment(world, s, control[i], control[i + 1], st, cell);
+                var seg = CachedSegment(world, s, control[i], control[i + 1], st, cell);
                 for (int k = 1; k < seg.Count; k++) rough.Add(seg[k]);   // seg[0] == previous end
             }
 
             // drop the grid staircase but keep the shape of the route
             var simple = Simplify(rough, cell * 0.8f);
-            var line = PathSpline.Sample(simple, spacing);
-            EaseCurves(line, Mathf.Max(st.minCurveRadius, st.width), spacing);
+            // cut out detours the terrain does not force, so flat ground gets real straights
+            simple = Straighten(world, s, simple, st, cell);
+            // straights joined by circular arcs: no curve tighter than the floor, so the ribbon never folds over itself
+            float floor = Mathf.Max(st.width * 1.25f, 8f);
+            var line = Fillet(simple, Mathf.Max(st.minCurveRadius, floor), floor, spacing * 0.5f);
+            // the arcs can only shorten a route; if it got much longer something degenerate happened, keep the route
+            if (Length(line) > Length(simple) * 1.5f + 50f) line = simple;
             return PathSpline.Sample(line, spacing);
         }
+
+        /// Total length of a polyline (infinite if any point is not a finite number).
+        static float Length(List<Vector2> p)
+        {
+            float len = 0f;
+            for (int i = 1; i < p.Count; i++) len += Vector2.Distance(p[i - 1], p[i]);
+            return float.IsNaN(len) ? float.PositiveInfinity : len;
+        }
+
+        /// String-pulling: from each vertex, jump to the farthest later vertex that a straight road can reach without
+        /// climbing steeper than maxGrade or crossing water. Bends the terrain needs (hillsides, switchbacks) stay.
+        static List<Vector2> Straighten(TerrainWorld world, TerrainSettings s, List<Vector2> p, RoadStyle st, float cell)
+        {
+            if (p.Count < 3) return p;
+            const int LookAhead = 16;                          // bounds the cost; chained jumps still cover long runs
+            var res = new List<Vector2> { p[0] };
+            for (int i = 0; i < p.Count - 1;)
+            {
+                int j = Mathf.Min(p.Count - 1, i + LookAhead);
+                while (j > i + 1 && !Drivable(world, s, p[i], p[j], st, cell)) j--;
+                res.Add(p[j]);
+                i = j;
+            }
+            return res;
+        }
+
+        /// True when the straight line a-b stays on the terrain, off water, and no steeper than the road's max grade.
+        static bool Drivable(TerrainWorld world, TerrainSettings s, Vector2 a, Vector2 b, RoadStyle st, float cell)
+        {
+            float len = Vector2.Distance(a, b);
+            // grade over >= 10 m: the road profile is smoothed later, so small lumps must not block a straight
+            int steps = Mathf.Max(1, Mathf.CeilToInt(len / Mathf.Max(cell * 2f, 10f)));
+            float run = len / steps, maxH = s.maxHeight;
+            if (!world.TrySampleHeight01(a.x, a.y, out float prev)) return false;
+            prev *= maxH;
+            for (int k = 1; k <= steps; k++)
+            {
+                Vector2 q = Vector2.Lerp(a, b, k / (float)steps);
+                if (!world.TrySampleHeight01(q.x, q.y, out float h01)) return false;
+                float h = h01 * maxH;
+                if (Mathf.Abs(h - prev) / run > st.maxGrade) return false;
+                if (WaterRegistry.TryGet(q.x, q.y, st.width * 0.5f, out _)) return false;
+                prev = h;
+            }
+            return true;
+        }
+
+        /// Replaces every corner of the polyline with a circular arc (radius `radius`, never below `minRadius`).
+        /// Corners whose arcs would not fit on their straights are merged into one corner (same turn direction),
+        /// given a tighter radius (S-bends), or dropped. Returns a dense polyline, one point every `step` metres on arcs.
+        public static List<Vector2> Fillet(List<Vector2> p, float radius, float minRadius, float step)
+        {
+            var v = new List<Vector2>(p);
+            var r = new List<float>();
+            for (int i = 0; i < v.Count; i++) r.Add(radius);
+
+            for (int iter = 0; iter < p.Count * 4 + 50 && v.Count >= 3; iter++)
+            {
+                int n = v.Count;
+                // find the straight whose two arcs overlap the most
+                int worst = -1; float worstRatio = 1f;
+                for (int k = 0; k < n - 1; k++)
+                {
+                    float len = Vector2.Distance(v[k], v[k + 1]);
+                    float need = Tangent(v, r, k) + Tangent(v, r, k + 1);
+                    float ratio = len > 1e-4f ? need / len : float.MaxValue;
+                    if (ratio > worstRatio) { worstRatio = ratio; worst = k; }
+                }
+                if (worst < 0) break;
+
+                int a = worst, b = worst + 1;
+                bool aIn = a > 0, bIn = b < n - 1;
+                if (!aIn || !bIn) { int drop = aIn ? a : b; v.RemoveAt(drop); r.RemoveAt(drop); continue; }  // next to an end: straighten
+
+                float ta = Turn(v, a), tb = Turn(v, b);
+                if (Mathf.Sign(ta) == Mathf.Sign(tb) && Intersect(v[a - 1], v[a], v[b + 1], v[b], out var x))
+                {
+                    // two bends the same way = one bigger bend at the point where the straights meet
+                    v[a] = x; r[a] = Mathf.Min(r[a], r[b]);
+                    v.RemoveAt(b); r.RemoveAt(b);
+                    continue;
+                }
+                if (Mathf.Sign(ta) != Mathf.Sign(tb))
+                {
+                    // S-bend: shrink both radii until the arcs meet in the middle, if that stays drivable
+                    float fit = Vector2.Distance(v[a], v[b]) / (Mathf.Tan(Mathf.Abs(ta) * 0.5f) + Mathf.Tan(Mathf.Abs(tb) * 0.5f)) * 0.999f;
+                    if (fit >= minRadius) { r[a] = Mathf.Min(r[a], fit); r[b] = Mathf.Min(r[b], fit); continue; }
+                }
+                int gone = Mathf.Abs(ta) < Mathf.Abs(tb) ? a : b;      // drop the gentler corner
+                v.RemoveAt(gone); r.RemoveAt(gone);
+            }
+
+            // build: straight, arc, straight, arc ...
+            var res = new List<Vector2> { v[0] };
+            for (int i = 1; i < v.Count - 1; i++)
+            {
+                float turn = Turn(v, i);
+                if (Mathf.Abs(turn) < 1e-3f) { res.Add(v[i]); continue; }
+                Vector2 d0 = (v[i] - v[i - 1]).normalized;
+                Vector2 pin = v[i] - d0 * Tangent(v, r, i);
+                Vector2 centre = pin + new Vector2(-d0.y, d0.x) * (Mathf.Sign(turn) * r[i]);
+                Vector2 arm = pin - centre;
+                int steps = Mathf.Max(2, Mathf.CeilToInt(Mathf.Abs(turn) * r[i] / step));
+                for (int s = 0; s <= steps; s++) res.Add(centre + Rotate(arm, turn * s / steps));
+            }
+            res.Add(v[v.Count - 1]);
+            return res;
+        }
+
+        /// Signed turn at vertex i in radians (+ = left). Clamped below 179 degrees so a reversal has a huge, finite arc.
+        static float Turn(List<Vector2> v, int i)
+        {
+            float t = Vector2.SignedAngle(v[i] - v[i - 1], v[i + 1] - v[i]);
+            return Mathf.Clamp(t, -179f, 179f) * Mathf.Deg2Rad;
+        }
+
+        /// Distance from corner i back along its straight to where its arc starts (0 at the ends).
+        static float Tangent(List<Vector2> v, List<float> r, int i) =>
+            i <= 0 || i >= v.Count - 1 ? 0f : r[i] * Mathf.Tan(Mathf.Abs(Turn(v, i)) * 0.5f);
+
+        /// Where the ray a0->a1 (continued past a1) meets the ray b0->b1 (continued past b1); false if they never do.
+        static bool Intersect(Vector2 a0, Vector2 a1, Vector2 b0, Vector2 b1, out Vector2 x)
+        {
+            Vector2 da = a1 - a0, db = b1 - b0;
+            float cross = da.x * db.y - da.y * db.x;
+            x = default;
+            if (Mathf.Abs(cross) < 1e-6f) return false;
+            Vector2 w = b1 - a1;
+            float t = (w.x * db.y - w.y * db.x) / cross, u = (w.x * da.y - w.y * da.x) / cross;
+            if (t <= 0f || u <= 0f) return false;
+            x = a1 + da * t;
+            // nearly parallel straights meet absurdly far away (once: kilometres out -> billions of samples, out of
+            // memory). A real merged corner lies close to both old corners.
+            float near = Vector2.Distance(a1, b1) * 2f + 1f;
+            return Vector2.Distance(x, a1) <= near && Vector2.Distance(x, b1) <= near;
+        }
+
+        /// Rotates v by angle radians counter-clockwise.
+        static Vector2 Rotate(Vector2 v, float a)
+        {
+            float c = Mathf.Cos(a), s = Mathf.Sin(a);
+            return new Vector2(v.x * c - v.y * s, v.x * s + v.y * c);
+        }
+
+        /// Self-check for Fillet: zig-zags and a hairpin must come out with no curve tighter than the floor radius.
+        public static void SelfCheckFillet()
+        {
+            const float Floor = 10f;
+            var cases = new[]
+            {
+                new List<Vector2> { new(0, 0), new(40, 0), new(40, 40), new(80, 40), new(80, 80) },   // 90 degree zig-zag
+                new List<Vector2> { new(0, 0), new(100, 0), new(100, 3), new(0, 3) },                  // hairpin that folds back
+                new List<Vector2> { new(0, 0), new(30, 0), new(32, 2), new(34, 0), new(80, 0) },       // tiny kink on a straight
+            };
+            foreach (var c in cases)
+            {
+                var line = Fillet(c, 25f, Floor, 1f);
+                for (int i = 1; i < line.Count - 1; i++)
+                {
+                    Vector2 a = line[i] - line[i - 1], b = line[i + 1] - line[i];
+                    float len = (a.magnitude + b.magnitude) * 0.5f;
+                    if (len < 1e-4f) continue;
+                    float k = Mathf.Abs(Vector2.SignedAngle(a, b)) * Mathf.Deg2Rad / len;
+                    Debug.Assert(k <= 1.3f / Floor, $"curve tighter than {Floor} m at {line[i]} (radius {1f / k:F1} m)");
+                }
+            }
+            Debug.Log("Road fillet self-check done (failed asserts above, if any).");
+        }
+
+        // shortcut: the key does not see terrain sculpted inside the corridor after a segment was routed, so such a
+        // segment keeps its old route until one of its points moves; add a terrain version number to the key if that matters.
+        static readonly Dictionary<string, List<Vector2>> segCache = new();
+
+        /// The A* search is the slow part of a rebuild. Moving one point only changes its two segments, so the
+        /// others come from this cache. The ground height at both ends is part of the key, so re-carved ends miss.
+        static List<Vector2> CachedSegment(TerrainWorld world, TerrainSettings s, Vector2 a, Vector2 b, RoadStyle st, float cell)
+        {
+            world.TrySampleHeight01(a.x, a.y, out float ha);
+            world.TrySampleHeight01(b.x, b.y, out float hb);
+            string key = $"{a.x:F2},{a.y:F2},{b.x:F2},{b.y:F2},{ha:F4},{hb:F4},{st.width},{st.maxGrade},{st.slopeAvoidance},{cell}";
+            if (segCache.TryGetValue(key, out var hit)) return hit;
+            if (segCache.Count > 512) segCache.Clear();          // bound memory; refilling is just a slower rebuild
+            var seg = RouteSegment(world, s, a, b, st, cell);
+            segCache[key] = seg;
+            return seg;
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetCache() => segCache.Clear();
 
         // ------------------------------------------------------------------ A* over a height grid
         static List<Vector2> RouteSegment(TerrainWorld world, TerrainSettings s, Vector2 a, Vector2 b, RoadStyle st, float cell)
@@ -185,32 +379,6 @@ namespace RuntimeWorldBuilder.Runtime.Features
             Vector2 ab = b - a;
             float t = ab.sqrMagnitude > 1e-8f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude) : 0f;
             return Vector2.Distance(p, a + ab * t);
-        }
-
-        /// Relaxes only the bends that are tighter than minRadius, so straights and wide curves keep their place.
-        static void EaseCurves(List<Vector2> p, float minRadius, float spacing)
-        {
-            int n = p.Count;
-            if (n < 3) return;
-            float maxTurn = spacing / minRadius;               // radians between consecutive samples
-            var fix = new bool[n];
-            for (int pass = 0; pass < 400; pass++)
-            {
-                bool any = false;
-                System.Array.Clear(fix, 0, n);
-                for (int i = 1; i < n - 1; i++)
-                {
-                    Vector2 d0 = p[i] - p[i - 1], d1 = p[i + 1] - p[i];
-                    if (d0.sqrMagnitude < 1e-6f || d1.sqrMagnitude < 1e-6f) continue;
-                    if (Vector2.Angle(d0, d1) * Mathf.Deg2Rad <= maxTurn) continue;
-                    // relax the whole bend, not just the kinked sample: moving one point alone leaves a pinch
-                    for (int k = Mathf.Max(1, i - 2); k <= Mathf.Min(n - 2, i + 2); k++) fix[k] = true;
-                    any = true;
-                }
-                if (!any) break;
-                for (int i = 1; i < n - 1; i++)
-                    if (fix[i]) p[i] = Vector2.Lerp(p[i], (p[i - 1] + p[i + 1]) * 0.5f, 0.5f);
-            }
         }
 
         /// Signed curvature (1/m) at every sample: + = turning left, - = turning right.

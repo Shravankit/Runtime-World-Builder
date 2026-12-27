@@ -27,8 +27,9 @@ namespace RuntimeWorldBuilder.Runtime.World
     public partial class TerrainWorld
     {
         /// Gives the terrain back the values it had before a feature changed it.
-        /// A sample is only restored if it still holds the value the feature wrote, so anything sculpted or built
-        /// on top of it later (another road, a brush stroke) is left alone. Undoable; nests inside BeginEdit/EndEdit.
+        /// A sample that still holds the value the feature wrote gets its old value back; one changed later by
+        /// something else (another road, a brush stroke) loses only this feature's change and keeps the later one.
+        /// Undoable; nests inside BeginEdit/EndEdit.
         public void RestoreDelta(HeightDelta delta)
         {
             if (delta == null || delta.IsEmpty) return;
@@ -46,11 +47,15 @@ namespace RuntimeWorldBuilder.Runtime.World
                 for (int i = list.Count - 1; i >= 0; i--)       // newest first, so repeated edits unwind correctly
                 {
                     var c = list[i];
-                    if (Mathf.Abs(H[c.Z, c.X] - c.After) > 1e-5f) continue;   // changed by someone else since
                     if (Mathf.Abs(c.Before - c.After) < 1e-7f) continue;
 
                     if (!touched) { Touch(d); touched = true; }
-                    H[c.Z, c.X] = c.Before;
+                    // Give back only this feature's own change. Where something else edited the sample later (another
+                    // road, a brush), its change stays on top. Skipping those samples instead left a mix of restored and
+                    // unrestored points, which showed up as sharp spikes beside overlapping roads.
+                    H[c.Z, c.X] = Mathf.Abs(H[c.Z, c.X] - c.After) <= 1e-5f
+                        ? c.Before
+                        : Mathf.Clamp01(H[c.Z, c.X] + (c.Before - c.After));
                     if (c.X < rx0) rx0 = c.X; if (c.X > rx1) rx1 = c.X;
                     if (c.Z < rz0) rz0 = c.Z; if (c.Z > rz1) rz1 = c.Z;
                 }

@@ -6,6 +6,8 @@ using UnityEngine;
 
 namespace RuntimeWorldBuilder.Runtime.Features
 {
+    public enum RoadSurface { Path, Asphalt }
+
     [Serializable]
     public class RoadStyle
     {
@@ -42,6 +44,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
         [Min(5f)] public float minCurveRadius = 25f;
 
         [Header("Road surface")]
+        [Tooltip("Path = a worn dirt track in the grass (the terrain's road layer shows through, no asphalt or lines). Asphalt = paved road with markings.")]
+        public RoadSurface surface = RoadSurface.Path;
         [Tooltip("Cross fall from the centre line to the edges so rain drains off (0.02 = 2%).")]
         [Range(0f, 0.05f)] public float crown = 0.02f;
         [Tooltip("Largest tilt into a curve (0.06 = 6%). Limited further on wide roads so the inner edge stays above ground.")]
@@ -147,6 +151,47 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 y = tmp;
             }
 
+            // vertical curves: the clamp above copies every terrain lump bigger than cut/fill into the road.
+            // A long unclamped smooth (about 20 m each way) turns those into gentle crests and dips; the banks absorb
+            // the small extra cut or fill, then the grade limit runs once more.
+            for (int pass = 0; pass < 4; pass++)
+            {
+                var tmp = (float[])y.Clone();
+                for (int i = 0; i < n; i++)
+                {
+                    if (isB[i]) continue;
+                    float sum = 0f;
+                    for (int k = -10; k <= 10; k++) sum += y[Mathf.Clamp(i + k, 0, n - 1)];
+                    tmp[i] = sum / 21f;
+                }
+                y = tmp;
+            }
+            for (int i = 1; i < n; i++) y[i] = Mathf.Clamp(y[i], y[i - 1] - g, y[i - 1] + g);
+            for (int i = n - 2; i >= 0; i--) y[i] = Mathf.Clamp(y[i], y[i + 1] - g, y[i + 1] + g);
+
+            // 2b) junctions: where this road crosses another one, meet it at that road's surface height,
+            //     easing in over the approach so neither road is cut away or left floating
+            Physics.SyncTransforms();
+            var sink = new bool[n];
+            const float Approach = 30f;
+            int span = Mathf.CeilToInt(Approach / Spacing);
+            var wgt = new float[n]; var target = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                if (isB[i]) continue;
+                float other = OtherRoadY(pts[i], maxH, parent);
+                if (float.IsNaN(other)) continue;
+                for (int k = -span; k <= span; k++)
+                {
+                    int j = i + k;
+                    if (j < 0 || j >= n || isB[j]) continue;
+                    float w = Mathf.SmoothStep(0f, 1f, 1f - Mathf.Abs(k) / (span + 1f));
+                    if (w > wgt[j]) { wgt[j] = w; target[j] = other - (st.surfaceThickness - GroundBelowSurface); }
+                    if (Mathf.Abs(k) <= 3) sink[j] = true;     // inside / at the edge of the other road
+                }
+            }
+            for (int i = 0; i < n; i++) if (wgt[i] > 0f) y[i] = Mathf.Lerp(y[i], target[i], wgt[i]);
+
             // 3) carve / fill terrain along land segments: flat road + verge, then a gentle bank
             //    that slopes at a fixed gradient (with a rounded crest) until it meets natural ground.
             var prof = new List<Vector3>(n);
@@ -203,6 +248,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
             var raster = new PathRaster(prof, reach, s.CellSpacing, segOn);
             var settle = new SettleGrid(world, s, raster);              // natural ground, before the road touches it
+            var others = new RoadMask(raster, maxH, parent);            // ground under other roads: banks keep off it
             world.ModifyHeights("Road", raster.Min, raster.Max, (wx, wz, cur01) =>
             {
                 if (!raster.TrySample(wx, wz, out float d, out float roadY)) return cur01;
@@ -210,6 +256,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 float bed = roadY - GroundBelowSurface;
 
                 if (d <= flatHw) return bed / maxH;                     // road bed + verge: flat, just under the asphalt
+                if (others.Has(wx, wz)) return cur01;                   // another road's bed: leave it holding that road up
 
                 float x = d - flatHw;
                 float target = curM > bed
@@ -222,7 +269,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
             }, delta);
 
             // 3b) let the banks settle like real soil: nothing steeper than the angle of repose, no hard creases
-            SettleBanks(world, s, settle, raster, flatHw, reach, st.maxBankAngle, delta);
+            SettleBanks(world, s, settle, raster, others, flatHw, reach, st.maxBankAngle, delta);
 
             // 4) road surface meshes on land runs
             for (int i = 0; i < n;)
@@ -234,8 +281,13 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 if (b - a < 1) continue;
 
                 var line = new List<Vector3>();
-                for (int k = a; k <= b; k++) line.Add(prof[k] + Vector3.up * (st.surfaceThickness - GroundBelowSurface));
-                SpawnSurface(line, st, mats.Road, parent);
+                // at a junction this road sits a few mm under the other one, so the crossing shows one clean surface
+                for (int k = a; k <= b; k++)
+                    line.Add(prof[k] + Vector3.up * (st.surfaceThickness - GroundBelowSurface - (sink[k] ? JunctionSink : 0f)));
+                var surf = SpawnSurface(line, st, mats.Road, parent);
+                // a path keeps the mesh only for its colliders (walking, junction detection); the painted dirt is the look
+                if (surf != null && st.surface == RoadSurface.Path)
+                    foreach (var mr in surf.GetComponentsInChildren<MeshRenderer>()) mr.enabled = false;
             }
 
             // 4b) keep the road corridor free of trees (out to the verge) and grass (on the asphalt). The terrain edit
@@ -280,6 +332,69 @@ namespace RuntimeWorldBuilder.Runtime.Features
             return true;
         }
 
+        const float JunctionSink = 0.04f;
+        static readonly RaycastHit[] hitBuf = new RaycastHit[16];
+
+        /// Height of the highest OTHER road surface straight below p, or NaN if there is none.
+        /// Road surface meshes are named "Road_n" and carry colliders; self is this road's own parent.
+        static float OtherRoadY(Vector2 p, float maxH, Transform self)
+        {
+            int c = Physics.RaycastNonAlloc(new Vector3(p.x, maxH + 100f, p.y), Vector3.down, hitBuf, maxH + 400f,
+                ~0, QueryTriggerInteraction.Ignore);
+            float best = float.NaN;
+            for (int k = 0; k < c; k++)
+            {
+                var col = hitBuf[k].collider;
+                if (!col.name.StartsWith("Road_") || col.transform.IsChildOf(self)) continue;
+                if (float.IsNaN(best) || hitBuf[k].point.y > best) best = hitBuf[k].point.y;
+            }
+            return best;
+        }
+
+        /// Coarse (3 m) mask of where other roads lie inside this road's work area, grown by one cell to cover
+        /// their skirts. Banks and soil settling skip those cells, so building near a road never undermines it.
+        sealed class RoadMask
+        {
+            readonly Vector2 min; readonly int w, h; readonly float sp = 3f;
+            readonly bool[] on; readonly bool any;
+
+            public RoadMask(PathRaster raster, float maxH, Transform self)
+            {
+                min = raster.Min;
+                w = Mathf.CeilToInt((raster.Max.x - min.x) / sp) + 1;
+                h = Mathf.CeilToInt((raster.Max.y - min.y) / sp) + 1;
+                var hitCell = new bool[w * h];
+                for (int z = 0; z < h; z++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        float wx = min.x + x * sp, wz = min.y + z * sp;
+                        if (!raster.TrySample(wx, wz, out _, out _)) continue;     // outside the work area: never touched
+                        if (!float.IsNaN(OtherRoadY(new Vector2(wx, wz), maxH, self))) { hitCell[z * w + x] = true; any = true; }
+                    }
+                if (!any) return;
+                on = new bool[w * h];
+                for (int z = 0; z < h; z++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        if (!hitCell[z * w + x]) continue;
+                        for (int dz = -1; dz <= 1; dz++)
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int nx = x + dx, nz = z + dz;
+                                if (nx >= 0 && nz >= 0 && nx < w && nz < h) on[nz * w + nx] = true;
+                            }
+                    }
+            }
+
+            /// True if (wx, wz) lies under or right beside another road.
+            public bool Has(float wx, float wz)
+            {
+                if (!any) return false;
+                int x = Mathf.RoundToInt((wx - min.x) / sp), z = Mathf.RoundToInt((wz - min.y) / sp);
+                return x >= 0 && z >= 0 && x < w && z < h && on[z * w + x];
+            }
+        }
+
         /// Coarse grid around the road (soil does not need 1 m detail); remembers the natural ground before the carve.
         sealed class SettleGrid
         {
@@ -312,8 +427,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
         /// slumps (height moves from the high cell to the low one, like soil settling), then the reshaped ground gets a
         /// light blur to remove creases. Ground that was already steep before the road keeps its natural steepness,
         /// and the road bed itself never moves. The change is blended back onto the fine terrain.
-        static void SettleBanks(TerrainWorld world, TerrainSettings s, SettleGrid g, PathRaster raster, float flatHw, float reach,
-            float maxAngle, HeightDelta delta)
+        static void SettleBanks(TerrainWorld world, TerrainSettings s, SettleGrid g, PathRaster raster, RoadMask others,
+            float flatHw, float reach, float maxAngle, HeightDelta delta)
         {
             if (!g.Valid) return;
             float maxH = s.maxHeight, sp = g.Sp;
@@ -333,7 +448,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
                     if (float.IsNaN(g.Natural[i]) || !world.TrySampleHeight01(wx, wz, out float h01)) continue;
                     H[i] = orig[i] = h01 * maxH;
                     bool near = raster.TrySample(wx, wz, out float d, out _);
-                    free[i] = !near || d > flatHw + sp;              // the flat road bed + verge stay put
+                    free[i] = (!near || d > flatHw + sp) && !others.Has(wx, wz);   // road beds (this one's and others') stay put
                     shaped[i] = near && d > flatHw && d < reach;
                 }
 
@@ -408,6 +523,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
             world.ModifyHeights("Road", min, max, (wx, wz, cur01) =>
             {
                 if (raster.TrySample(wx, wz, out float d, out _) && d <= flatHw) return cur01;   // never the road bed
+                if (others.Has(wx, wz)) return cur01;                                          // nor another road's
                 float fx = (wx - min.x) / sp, fz = (wz - min.y) / sp;
                 int x0 = Mathf.FloorToInt(fx), z0 = Mathf.FloorToInt(fz);
                 if (x0 < 0 || z0 < 0 || x0 >= w - 1 || z0 >= h - 1) return cur01;
@@ -457,10 +573,10 @@ namespace RuntimeWorldBuilder.Runtime.Features
         /// The centre is crowned so the surface drains to both sides; in curves the whole section tilts toward
         /// the inside (banking), easing in and out along the road. The skirts run down into the ground so the
         /// edges never float or show a gap on uneven terrain.
-        static void SpawnSurface(List<Vector3> c, RoadStyle st, Material mat, Transform parent)
+        static GameObject SpawnSurface(List<Vector3> c, RoadStyle st, Material mat, Transform parent)
         {
             int n = c.Count;
-            if (n < 2) return;
+            if (n < 2) return null;
             float hw = st.width * 0.5f;
             float crown = Mathf.Max(0f, st.crown);
 
@@ -493,6 +609,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 mesh.name = "Road_" + part++;
                 RibbonMesh.Spawn(mesh.name, mesh, mat, group.transform, true, false);
             }
+            return group;
         }
 
         static Mesh BuildSurface(List<Vector3> c, float[] bank, float hw, float crown, float width, float thickness,

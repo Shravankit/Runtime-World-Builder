@@ -44,3 +44,4 @@ MonoBehaviour:
     slopeTransition: 0
     noiseScale: 0
     noiseImpact: 0
+  roadLayer: 1

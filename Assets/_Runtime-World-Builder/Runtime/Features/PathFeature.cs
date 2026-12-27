@@ -88,17 +88,28 @@ namespace RuntimeWorldBuilder.Runtime.Features
             return true;
         }
 
-        /// A feature of this kind whose LAST control point is near p (used to continue / extend it).
+        /// A feature of this kind with either end near p (used to continue / extend it, so roads join instead of
+        /// overlapping). If the FIRST point matched, the control list is replaced by a reversed copy so the caller
+        /// can always append at the end; the path itself is the same.
         public static bool TryFindEnd(Vector2 p, float radius, FeatureKind kind, out PathFeature found)
         {
             found = null;
             float best = float.MaxValue;
+            bool atStart = false;
             foreach (var f in all)
             {
                 if (f.Kind != kind || f.Control.Count < 2) continue;
-                float r = Mathf.Max(radius, f.HalfWidth * 2f);
-                float d = (f.Control[f.Control.Count - 1] - p).magnitude;
-                if (d <= r && d < best) { best = d; found = f; }
+                float r = Mathf.Max(radius, f.HalfWidth * 4f);       // a click anywhere on the road's end counts
+                float dEnd = (f.Control[f.Control.Count - 1] - p).magnitude;
+                float dStart = (f.Control[0] - p).magnitude;
+                if (dEnd <= r && dEnd < best) { best = dEnd; found = f; atStart = false; }
+                if (dStart <= r && dStart < best) { best = dStart; found = f; atStart = true; }
+            }
+            if (found != null && atStart)
+            {
+                var rev = new List<Vector2>(found.Control);       // new list: undo keeps the old one untouched
+                rev.Reverse();
+                found.Control = rev;
             }
             return found != null;
         }
@@ -218,6 +229,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
             try
             {
                 if (oldRiver != null) WaterRegistry.Remove(oldRiver);      // so the new path does not "see" its old self
+                oldRoot.SetActive(false);                                  // same for roads: its old mesh is not a junction
                 world.RestoreDelta(oldDelta);
                 ok = Build(world, s, draft, mats, newRoot.transform, newDelta, out newRiver);
             }
@@ -250,7 +262,11 @@ namespace RuntimeWorldBuilder.Runtime.Features
                         },
                         () => { if (newRoot != null) UnityEngine.Object.Destroy(newRoot); });
                 }
-                else if (oldRiver != null) WaterRegistry.Add(oldRiver);
+                else
+                {
+                    oldRoot.SetActive(true);
+                    if (oldRiver != null) WaterRegistry.Add(oldRiver);
+                }
                 world.EndEdit();
             }
             if (!ok) UnityEngine.Object.Destroy(newRoot);
