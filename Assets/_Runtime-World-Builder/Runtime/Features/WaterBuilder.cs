@@ -97,9 +97,13 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 uv[i + 1] = new Vector2(v[i + 1].x * 0.05f, v[i + 1].z * 0.05f);
                 tri[i * 3] = 0; tri[i * 3 + 1] = (i + 1) % seg + 1; tri[i * 3 + 2] = i + 1;
             }
-            var mesh = new Mesh { name = "LakeWater", vertices = v, uv = uv, triangles = tri };
+            // uv2.x = 0 at the centre, 1 at the shore: the pond shader grows moss and duckweed toward the edge
+            var uv2 = new Vector2[seg + 1];
+            for (int i = 1; i <= seg; i++) uv2[i] = new Vector2(1f, 0f);
+            var mesh = new Mesh { name = "LakeWater", vertices = v, uv = uv, uv2 = uv2, triangles = tri };
             mesh.RecalculateNormals(); mesh.RecalculateBounds();
-            RibbonMesh.Spawn(depth > 4f ? "Lake" : "Pond", mesh, mats.Lake, parent, false, false);
+            bool pond = depth <= 4f;
+            RibbonMesh.Spawn(pond ? "Pond" : "Lake", mesh, pond ? mats.Pond : mats.Lake, parent, false, false);
 
             // no trees in or right at the water: a clearing "line" of zero length is a circle around the centre.
             // Grass may grow to just past the noisy shoreline (it hides under the water), trees stay a bank-width back.

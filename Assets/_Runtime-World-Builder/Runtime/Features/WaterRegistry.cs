@@ -111,6 +111,18 @@ namespace RuntimeWorldBuilder.Runtime.Features
             }
         }
 
+        public Material pond;
+        /// Still, mossy pond water: the inspector material, else Resources/Pond.shader; lake water if that is missing.
+        public Material Pond
+        {
+            get
+            {
+                if (pond != null) return pond;
+                var sh = Resources.Load<Shader>("Pond");
+                return pond = sh != null && sh.isSupported ? new Material(sh) : Lake;
+            }
+        }
+
         static Material MakeWater(bool still)
         {
             var sh = Shader.Find("RuntimeWorldBuilder/Water");
