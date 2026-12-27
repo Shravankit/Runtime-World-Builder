@@ -80,3 +80,8 @@ sysinfo.txt
 *.temp
 *.bak
 *.swp
+
+# Local captures and crash recovery
+/ProfilerCaptures/
+/Assets/_Recovery/
+/Assets/_Recovery.meta
