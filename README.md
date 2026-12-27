@@ -17,6 +17,7 @@ The landscape in these pictures was generated from one 8K mountain heightmap. Th
 | **Roads** | Asphalt roads and dirt tracks that follow the land, with automatic bridges |
 | **Nature** | Automatic ground textures, trees, and GPU grass that moves in the wind |
 | **Walk mode** | Drop a marker and explore your world at eye level |
+| **Export** | Turn the finished world into a Unity folder with a demo scene, prefab, terrain data, textures and models |
 
 ## Terrain
 
@@ -32,7 +33,7 @@ The landscape in these pictures was generated from one 8K mountain heightmap. Th
 
 ![A river running down a wooded valley towards the camera](docs/images/river.jpg)
 
-Click a few points and build. The river carves its own bed, always flows downhill, and turns steep drops into waterfalls. Trees and grass are cleared from the water, and you can drag a river's points afterwards to reshape it.
+Click a few points and build. The river carves its own bed, always flows downhill, and turns steep drops into waterfalls. Its depth changes along the way, with deep pools in the bends and shallow stretches between them. When you reshape the land or build a road nearby, the river cuts itself back into the ground. Trees and grass are cleared from the water, and you can drag a river's points afterwards to reshape it.
 
 ## Lakes and ponds
 
@@ -54,9 +55,40 @@ There are two surfaces: **asphalt** with lane markings, and a **dirt path** worn
 
 ### Bridges
 
-Where a road crosses water, a bridge is built for you, with rails and pillars.
+Where a road crosses water, a bridge is built for you. The road rises gently over the water and comes down the same way, with no step at either end. Two roads that cross the water close together keep their bridges apart. Solid rails on both sides keep vehicles and the walking player on the deck.
 
-![A bridge carrying a road over a river](docs/images/bridge.jpg)
+An asphalt road gets a concrete bridge with a paved deck and steel guard rails. A dirt track gets a wooden one with planks and trestle legs.
+
+![A concrete bridge carrying an asphalt road over a river](docs/images/bridge.jpg)
+
+![A wooden trestle bridge carrying a dirt track over a river](docs/images/bridge-wood.jpg)
+
+### The sea
+
+The terrain is an island. A shore slopes from its edges down to beaches, and the sea reaches the horizon. Both follow along when you reshape or extend the terrain.
+
+![The whole terrain seen from the air as an island](docs/images/island.jpg)
+
+![A sandy beach below grassy slopes](docs/images/coast.jpg)
+
+## Exporting a world
+
+1. On the **World** page, type a name and press **Export world**.
+2. Stop Play mode. Unity cannot save scenes while playing, so the folder is created at that moment.
+3. Open the scene in `Demo Scene/` and press **Play**.
+
+```
+Assets/Runtime World Builder/<World name>/
+├── <World name>.rwbworld   the whole world in one file
+├── Demo Scene/             a ready scene with terrain, roads, water, trees, sky, sun and camera
+├── Prefab/                 the world as one prefab, for any other scene
+├── Terrain Data/           one asset per terrain chunk, editable with Unity's terrain tools
+├── Terrain Layers/  Textures/  Materials/
+├── Models/                 roads, bridges, rivers, lakes, sea and tree models
+└── Vegetation/             tree prefabs
+```
+
+Everything in the folder is a copy, so you can change it without touching the original project. To open a `.rwbworld` file you received, go to **Tools > Runtime World Builder > Import World...** and choose **Create folder with demo scene**.
 
 ## Standing in the world
 
@@ -114,7 +146,11 @@ git clone https://github.com/Shravankit/Runtime-World-Builder.git
 ## Current limitations
 
 - **Saving** keeps the terrain, but not roads, rivers or lakes.
-- **Bridges on steep rivers** can end up below the water. Cross where the river is fairly level.
+- **Bridges on steep rivers** get long and tall, because the deck has to clear the highest water. Cross where the river is fairly level.
+- **The sea and shore** are only scenery: you cannot walk on the shore.
+- **Exported folders** take several hundred MB, because they hold full copies of the textures. They still use this project's shaders and scripts.
+- **In a built app**, Export world writes only the `.rwbworld` file. The folder is made in the Unity Editor.
+- **Grass** in an exported scene appears in Play mode only.
 - **Time, rain and fog controls** need a `WeatherSystem` in the scene. `Test_Agent.unity` has one and `Test.unity` does not.
 - **EXR heightmaps** need the optional TinyEXR.NET library and the `RWB_ENABLE_TINYEXR` define. Use 16-bit PNG otherwise.
 
@@ -137,5 +173,6 @@ Assets/_Runtime-World-Builder/
 
 - Mountain Range heightmap by [Motion Forge Pictures](https://www.motionforgepictures.com) (CC0)
 - [Kloofendal 48d Partly Cloudy sky](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven (CC0)
+- Bridge textures [Rough Wood](https://polyhaven.com/a/rough_wood) and [Concrete Wall 008](https://polyhaven.com/a/concrete_wall_008) from Poly Haven (CC0)
 - Trees and terrain textures from Unity's URP Terrain Demo Scene
 - [StandaloneFileBrowser](https://github.com/gkngkc/UnityStandaloneFileBrowser) for file dialogs
