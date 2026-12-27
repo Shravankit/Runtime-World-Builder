@@ -154,9 +154,13 @@ MonoBehaviour:
   m_ParentUI: {fileID: 0}
   sourceAsset: {fileID: 9197481963319205126, guid: f9af710603b10ea47993220266b185ec, type: 3}
   m_SortingOrder: 0
+  m_Position: 0
   m_WorldSpaceSizeMode: 1
   m_WorldSpaceWidth: 1920
   m_WorldSpaceHeight: 1080
+  m_PivotReferenceSize: 0
+  m_Pivot: 0
+  m_WorldSpaceCollider: {fileID: 0}
 --- !u!4 &124177040
 Transform:
   m_ObjectHideFlags: 0
@@ -249,6 +253,7 @@ MonoBehaviour:
   maxDetailDistance: 120
   maxTreeBillboardDistance: 80
   maxTreeDistance: 1500
+  lodBias: 0.7
   featureRootNames:
   - RoadsAndWater
   settleSeconds: 1
@@ -301,6 +306,7 @@ GameObject:
   - component: {fileID: 1206677150}
   - component: {fileID: 1206677154}
   - component: {fileID: 1206677153}
+  - component: {fileID: 1206677155}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -443,7 +449,6 @@ MonoBehaviour:
   m_ScreenCoordScaleBias: {x: 0, y: 0, z: 0, w: 0}
   m_RequiresDepthTexture: 0
   m_RequiresColorTexture: 0
-  m_Version: 2
   m_TaaSettings:
     m_Quality: 3
     m_FrameInfluence: 0.1
@@ -451,6 +456,22 @@ MonoBehaviour:
     m_MipBias: 0
     m_VarianceClampScale: 0.9
     m_ContrastAdaptiveSharpening: 0
+  m_Version: 2
+--- !u!114 &1206677155
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1206677149}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 02c98233f000e394cb5607a10ccaecd0, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::RuntimeWorldBuilder.Runtime.World.GrassInteractor
+  radius: 0.8
+  offset: {x: 0, y: 0, z: 0}
+  leaveTrail: 1
 --- !u!1 &1709103531
 GameObject:
   m_ObjectHideFlags: 0
@@ -477,14 +498,14 @@ Light:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1709103531}
   m_Enabled: 1
-  serializedVersion: 11
+  serializedVersion: 13
   m_Type: 1
   m_Color: {r: 1, g: 0.95686275, b: 0.8392157, a: 1}
   m_Intensity: 1
   m_Range: 10
   m_SpotAngle: 30
   m_InnerSpotAngle: 21.80208
-  m_CookieSize: 10
+  m_CookieSize2D: {x: 10, y: 10}
   m_Shadows:
     m_Type: 2
     m_Resolution: -1
@@ -529,7 +550,7 @@ Light:
   m_UseBoundingSphereOverride: 0
   m_UseViewFrustumForShadowCasterCull: 1
   m_ForceVisible: 0
-  m_ShadowRadius: 0
+  m_ShapeRadius: 0
   m_ShadowAngle: 0
   m_LightUnit: 1
   m_LuxAtDistance: 1
@@ -561,17 +582,23 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 474bcb49853aa07438625e644c072ee6, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  m_Version: 3
   m_UsePipelineSettings: 1
   m_AdditionalLightsShadowResolutionTier: 2
-  m_LightLayerMask: 1
-  m_RenderingLayers: 1
   m_CustomShadowLayers: 0
-  m_ShadowLayerMask: 1
-  m_ShadowRenderingLayers: 1
   m_LightCookieSize: {x: 1, y: 1}
   m_LightCookieOffset: {x: 0, y: 0}
   m_SoftShadowQuality: 0
+  m_RenderingLayersMask:
+    serializedVersion: 0
+    m_Bits: 1
+  m_ShadowRenderingLayersMask:
+    serializedVersion: 0
+    m_Bits: 1
+  m_Version: 4
+  m_LightLayerMask: 1
+  m_ShadowLayerMask: 1
+  m_RenderingLayers: 1
+  m_ShadowRenderingLayers: 1
 --- !u!1 &2064476713
 GameObject:
   m_ObjectHideFlags: 0
@@ -693,6 +720,8 @@ MonoBehaviour:
     bridge: {fileID: 0}
     water: {fileID: 2100000, guid: 8b3e0ffc282901042ba0315c2587f485, type: 2}
     lake: {fileID: 2100000, guid: d683587ad72e48b4a94d1923cdf8dd07, type: 2}
+    waterfall: {fileID: 0}
+    pond: {fileID: 0}
   road:
     width: 8
     shoulder: 6
@@ -710,6 +739,7 @@ MonoBehaviour:
     followTerrain: 1
     slopeAvoidance: 1
     minCurveRadius: 25
+    surface: 0
     crown: 0.02
     maxBanking: 0.06
     surfaceThickness: 0.12
@@ -731,6 +761,7 @@ MonoBehaviour:
   shapeRadius: 80
   raiseMetersPerSecond: 25
   erosionTalusDegrees: 30
+  rainDropletsPerM2: 0.5
   stamper: {fileID: 2064476716}
   uiDocument: {fileID: 124177039}
   builderUI: {fileID: 124177041}
