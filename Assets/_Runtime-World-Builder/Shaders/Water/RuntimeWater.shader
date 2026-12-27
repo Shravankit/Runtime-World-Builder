@@ -142,6 +142,10 @@ Shader "RuntimeWorldBuilder/Water"
                 // surface tangent frame from screen derivatives (so ripples follow the river's bends)
                 float3 dp1 = ddx(posWS), dp2 = ddy(posWS);
                 float2 du1 = ddx(i.uv), du2 = ddy(i.uv);
+                // true surface normal: a river climbing away from the camera, treated as flat, counts as seen from
+                // below, which made it a full mirror of the dark ground (black water)
+                float3 surfN = normalize(cross(dp1, dp2));
+                surfN *= surfN.y < 0.0 ? -1.0 : 1.0;
                 float3 dp2perp = cross(dp2, up), dp1perp = cross(up, dp1);
                 float3 Tt = dp2perp * du1.x + dp1perp * du2.x;   // along UV.x (across the river)
                 float3 Bt = dp2perp * du1.y + dp1perp * du2.y;   // along UV.y (downstream)
@@ -187,7 +191,7 @@ Shader "RuntimeWorldBuilder/Water"
                     // rings are round, so it doesn't matter that rivers apply g in their own flow frame
                     g += rg * _RainAmount * 0.6 * saturate(1.0 - dist / 60.0);
                 }
-                float3 n = normalize(up - (Tt * g.x + Bt * g.y));
+                float3 n = normalize(surfN - (Tt * g.x + Bt * g.y));
 
                 // ---------- depth ----------
                 float surfEye = i.screenPos.w;
@@ -195,7 +199,7 @@ Shader "RuntimeWorldBuilder/Water"
                 float diff = max(sceneEye - surfEye, 0.0);
 
                 // refraction (fall back to straight-through if the refracted sample hits something in front of the water)
-                float2 ruv = screenUV + n.xz * _Refraction * saturate(diff);
+                float2 ruv = screenUV + (n.xz - surfN.xz) * _Refraction * saturate(diff);
                 float rEye = LinearEyeDepth(SampleSceneDepth(ruv), _ZBufferParams);
                 if (rEye < surfEye) ruv = screenUV;
                 float3 under = SampleSceneColor(ruv);
@@ -213,6 +217,7 @@ Shader "RuntimeWorldBuilder/Water"
 
                 // ---------- reflection + sun ----------
                 float3 R = reflect(-V, n);
+                R.y = abs(R.y);                      // the sky map has no real ground to mirror below the horizon
                 float fres = 0.02 + 0.98 * pow(1.0 - saturate(dot(n, V)), 5.0);
                 float3 refl = SkyReflection(R) * _ReflectionStrength;
                 float3 H = normalize(mainLight.direction + V);
