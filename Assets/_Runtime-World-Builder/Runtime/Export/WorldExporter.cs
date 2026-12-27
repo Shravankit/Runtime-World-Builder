@@ -133,7 +133,7 @@ namespace RuntimeWorldBuilder.Runtime.Export
             for (int i = 0; i < dp.Length; i++)
             {
                 var proto = dp[i];
-                string key = $"{(proto.prototype != null ? proto.prototype.GetInstanceID() : 0)}|{(proto.prototypeTexture != null ? proto.prototypeTexture.GetInstanceID() : 0)}|{proto.minWidth}|{proto.maxWidth}|{proto.minHeight}|{proto.maxHeight}";
+                string key = $"{(proto.prototype != null ? proto.prototype.GetEntityId() : default)}|{(proto.prototypeTexture != null ? proto.prototypeTexture.GetEntityId() : default)}|{proto.minWidth}|{proto.maxWidth}|{proto.minHeight}|{proto.maxHeight}";
                 if (!detailIdx.TryGetValue(key, out int gi))
                 {
                     gi = p.detailProtos.Count;

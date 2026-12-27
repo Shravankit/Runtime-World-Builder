@@ -132,7 +132,7 @@ namespace RuntimeWorldBuilder.Runtime.World
         readonly Vector4[] pushPos = new Vector4[MaxPush];
         readonly Vector4[] pushWeight = new Vector4[MaxPush];
         readonly List<Print> trail = new();
-        readonly Dictionary<int, Vector3> lastPrint = new();
+        readonly Dictionary<EntityId, Vector3> lastPrint = new();
 
         readonly Layer near = new() { name = "near", salt = 0 };
         readonly Layer far = new() { name = "far", salt = 0x2c1b3c6d };
@@ -240,7 +240,7 @@ namespace RuntimeWorldBuilder.Runtime.World
             // terrains appearing/disappearing (world extended or rebuilt)
             int sig = 17;
             foreach (var t in Terrain.activeTerrains)
-                if (t != null) sig = sig * 31 + t.GetInstanceID();
+                if (t != null) sig = sig * 31 + t.GetHashCode();
             if (sig != terrainSignature) { terrainSignature = sig; MarkAll(); }
 
             int cs = VegetationClearings.Signature();
@@ -372,7 +372,7 @@ namespace RuntimeWorldBuilder.Runtime.World
             trail.RemoveAll(t => now - t.time > recoverTime);
             if (trail.Count > 64) trail.RemoveRange(0, trail.Count - 64);
 
-            void Live(int id, Vector3 p, float r, bool leaveTrail)
+            void Live(EntityId id, Vector3 p, float r, bool leaveTrail)
             {
                 if (n < MaxPush) { pushPos[n] = new Vector4(p.x, p.y, p.z, r); pushWeight[n] = new Vector4(1f, 0, 0, 0); n++; }
                 if (!leaveTrail) return;
@@ -384,9 +384,9 @@ namespace RuntimeWorldBuilder.Runtime.World
             }
 
             if (playerInteraction && PlayerPreviewTool.Walking)
-                Live(0, PlayerPreviewTool.FeetPosition, playerRadius, true);
+                Live(default, PlayerPreviewTool.FeetPosition, playerRadius, true);
             foreach (var gi in GrassInteractor.All)
-                if (gi != null) Live(gi.GetInstanceID(), gi.Point, gi.radius, gi.leaveTrail);
+                if (gi != null) Live(gi.GetEntityId(), gi.Point, gi.radius, gi.leaveTrail);
 
             // newest footprints first; they fade out (grass springs back) over recoverTime
             for (int i = trail.Count - 1; i >= 0 && n < MaxPush; i--)

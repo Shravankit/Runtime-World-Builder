@@ -83,7 +83,7 @@ namespace RuntimeWorldBuilder.Runtime.World
             int h = 17;
             foreach (var c in all)
                 if (c.Owner != null && c.Owner.activeInHierarchy)
-                    h = unchecked(h * 31 + c.Owner.GetInstanceID() * 7 + c.Line.Length + c.Bounds.GetHashCode());
+                    h = unchecked(h * 31 + c.Owner.GetHashCode() * 7 + c.Line.Length + c.Bounds.GetHashCode());
             return h;
         }
 

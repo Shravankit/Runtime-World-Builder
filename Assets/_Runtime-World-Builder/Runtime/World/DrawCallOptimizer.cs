@@ -51,10 +51,10 @@ namespace RuntimeWorldBuilder.Runtime.World
         [Header("Scan")]
         public float scanInterval = 0.5f;
 
-        readonly HashSet<int> tunedTerrains = new();
-        readonly HashSet<int> tunedMaterials = new();
-        readonly Dictionary<int, float> firstSeen = new();
-        readonly HashSet<int> batched = new();
+        readonly HashSet<EntityId> tunedTerrains = new();
+        readonly HashSet<EntityId> tunedMaterials = new();
+        readonly Dictionary<EntityId, float> firstSeen = new();
+        readonly HashSet<EntityId> batched = new();
         float nextScan;
         int lastTerrainCount = -1;
 
@@ -98,7 +98,7 @@ namespace RuntimeWorldBuilder.Runtime.World
                 if (maxTreeBillboardDistance > 0f && t.treeBillboardDistance > maxTreeBillboardDistance) t.treeBillboardDistance = maxTreeBillboardDistance;
                 if (maxTreeDistance > 0f && t.treeDistance > maxTreeDistance) t.treeDistance = maxTreeDistance;
 
-                if (!tunedTerrains.Add(t.GetInstanceID())) continue;
+                if (!tunedTerrains.Add(t.GetEntityId())) continue;
                 changed = true;
 
                 if (terrainMaterial != null) t.materialTemplate = terrainMaterial;   // always: URP's built-in default loses shader variants in builds
@@ -130,7 +130,7 @@ namespace RuntimeWorldBuilder.Runtime.World
                 {
                     var f = parent.GetChild(i).gameObject;
                     if (!f.activeInHierarchy) continue;            // hidden by undo: leave it alone
-                    int id = f.GetInstanceID();
+                    EntityId id = f.GetEntityId();
                     if (batched.Contains(id)) continue;
                     if (!firstSeen.TryGetValue(id, out float seen)) { firstSeen[id] = now; continue; }
                     if (now - seen < settleSeconds) continue;
@@ -159,7 +159,7 @@ namespace RuntimeWorldBuilder.Runtime.World
 
         void EnableInstancing(Material m)
         {
-            if (!tunedMaterials.Add(m.GetInstanceID())) return;
+            if (!tunedMaterials.Add(m.GetEntityId())) return;
             m.enableInstancing = true;
         }
 
