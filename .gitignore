@@ -85,3 +85,8 @@ sysinfo.txt
 /ProfilerCaptures/
 /Assets/_Recovery/
 /Assets/_Recovery.meta
+
+# Exported worlds and local tool settings
+/Assets/Runtime World Builder/
+/Assets/Runtime World Builder.meta
+/.codex/
