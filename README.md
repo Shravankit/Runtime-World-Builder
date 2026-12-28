@@ -136,13 +136,15 @@ Press **M** and click the ground to place a marker, then press **V** to walk. Th
 
 ## Installing the World Editor in another project
 
-The World Editor is a Unity package. You need Unity 6000.6 or newer, a URP project and Git LFS. In **Window > Package Manager > + > Install package from git URL...** paste:
+The World Editor is a Unity package. You need Unity 6000.6 or newer, a URP project and Git. In **Window > Package Manager > + > Install package from git URL...** paste:
 
 ```
-https://github.com/Shravankit/Runtime-World-Builder.git?path=/Packages/com.shravankit.runtime-world-builder#v1.0.0
+https://github.com/Shravankit/Runtime-World-Builder.git#v1.0.0
 ```
 
 Then open **Tools > Runtime World Builder > World Editor**. The package holds the editor window only. For the in-game app, clone this project as described below.
+
+To publish a new version, raise `version` in the package's `package.json`, commit, run `bash tools/tag-package.sh` and push the tag it creates.
 
 ## Getting started
 

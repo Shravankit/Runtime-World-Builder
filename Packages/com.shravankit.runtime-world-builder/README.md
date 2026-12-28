@@ -4,12 +4,12 @@ A terrain editor window for Unity: sculpt, stamp mountains, draw roads, rivers a
 
 ## Install
 
-You need Unity **6000.6** or newer, a **URP** project, and [Git LFS](https://git-lfs.com) (run `git lfs install` once, before installing the package).
+You need Unity **6000.6** or newer, a **URP** project, and [Git](https://git-scm.com) installed on the computer.
 
 In Unity open **Window > Package Manager > + > Install package from git URL...** and paste:
 
 ```
-https://github.com/Shravankit/Runtime-World-Builder.git?path=/Packages/com.shravankit.runtime-world-builder#v1.0.0
+https://github.com/Shravankit/Runtime-World-Builder.git#v1.0.0
 ```
 
 `#v1.0.0` is the version. Change it to install another [release](https://github.com/Shravankit/Runtime-World-Builder/releases).
