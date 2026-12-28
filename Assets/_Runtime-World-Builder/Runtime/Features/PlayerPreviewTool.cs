@@ -20,8 +20,6 @@ namespace RuntimeWorldBuilder.Runtime.Features
         /// True while placing a marker or walking. Other editing tools should ignore the mouse while this is set.
         public static bool Active { get; private set; }
         public static bool Walking { get; private set; }
-        /// Player's feet while walking (used by ProceduralGrass to bend/trample grass).
-        public static Vector3 FeetPosition { get; private set; }
         /// Key hints / messages for the current mode, shown by the UI in the bottom status bar ("" = none).
         public static string HudText { get; private set; } = "";
 
@@ -54,7 +52,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
         float hintUntil;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics() { Active = false; Walking = false; HudText = ""; }
+        static void ResetStatics() { Active = false; Walking = false; HudText = ""; World.ProceduralGrass.WalkerFeet = null; }
 
         void OnEnable() => FeatureEvents.ClearRequested += ClearMarker;
 
@@ -197,6 +195,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
         void ExitWalk()
         {
             Walking = false;
+            World.ProceduralGrass.WalkerFeet = null;
             UnityEngine.Cursor.lockState = CursorLockMode.None;
             UnityEngine.Cursor.visible = true;
 
@@ -286,7 +285,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
         void ApplyCamera()
         {
-            FeetPosition = feet;
+            World.ProceduralGrass.WalkerFeet = feet;
             cam.transform.SetPositionAndRotation(feet + Vector3.up * eyeHeight, Quaternion.Euler(pitch, yaw, 0f));
         }
 

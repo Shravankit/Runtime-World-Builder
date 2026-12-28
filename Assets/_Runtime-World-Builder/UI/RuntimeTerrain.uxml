@@ -30,7 +30,7 @@
                     <ui:VisualElement class="btn-icon icon-redo" />
                 </ui:Button>
                 <ui:VisualElement class="top-divider" />
-                <ui:Button name="btn-quick-load" tooltip="Load the world named in World > Save slot" class="top-btn">
+                <ui:Button name="btn-quick-load" tooltip="Load a saved world" class="top-btn">
                     <ui:VisualElement class="btn-icon icon-load" /><ui:Label text="Load" class="btn-lbl" />
                 </ui:Button>
                 <ui:Button name="btn-quick-save" tooltip="Save the world" class="top-btn">
@@ -312,16 +312,16 @@
                 <!-- ============ 8. WORLD ============ -->
                 <ui:VisualElement name="pop-world" class="page hidden">
                     <ui:ScrollView class="page-scroll"><ui:VisualElement class="page-body">
-                        <ui:Label text="SAVE SLOT" class="section-title" />
+                        <ui:Label text="SAVE WORLD" class="section-title" />
                         <ui:TextField name="txt-world-name" label="Name" value="MyRuntimeWorld" class="field" />
                         <ui:VisualElement class="btn-row">
-                            <ui:Button name="btn-load-world" text="Load" class="btn btn--soft" />
-                            <ui:Button name="btn-save-world" text="Save" class="btn btn--primary btn-end" />
+                            <ui:Button name="btn-load-world" text="Load..." class="btn btn--soft" />
+                            <ui:Button name="btn-save-world" text="Save..." class="btn btn--primary btn-end" />
                         </ui:VisualElement>
 
                         <ui:Label text="EXPORT WORLD" class="section-title" />
-                        <ui:Button name="btn-export-world" tooltip="Terrain, textures, roads, bridges, water, trees, sky and light, with a demo scene" text="Export world" class="btn btn--primary btn-full" />
-                        <ui:Label name="lbl-export" text="Saves everything you built under the name above, for use in another scene." class="note" />
+                        <ui:Button name="btn-export-world" tooltip="Terrain, textures, roads, bridges, water, trees, sky and light, with a demo scene" text="Export world..." class="btn btn--primary btn-full" />
+                        <ui:Label name="lbl-export" text="Saves everything you built in a folder you choose, for use in another scene." class="note" />
 
                         <ui:Label text="EXPAND WORLD" class="section-title" />
                         <ui:VisualElement class="dpad">

@@ -17,6 +17,8 @@ The landscape in these pictures was generated from one 8K mountain heightmap. Th
 | **Roads** | Asphalt roads and dirt tracks that follow the land, with automatic bridges |
 | **Nature** | Automatic ground textures, trees, and GPU grass that moves in the wind |
 | **Walk mode** | Drop a marker and explore your world at eye level |
+| **World Editor** | The same tools in a Unity editor window, without pressing Play |
+| **Import** | Open an exported world again, in the editor, in Play mode or in a build, and keep editing it |
 | **Export** | Turn the finished world into a Unity folder with a demo scene, prefab, terrain data, textures and models |
 
 ## Terrain
@@ -73,12 +75,14 @@ The terrain is an island. A shore slopes from its edges down to beaches, and the
 
 ## Exporting a world
 
-1. On the **World** page, type a name and press **Export world**.
+1. On the **World** page, press **Export world...** and choose a folder and file name.
 2. Stop Play mode. Unity cannot save scenes while playing, so the folder is created at that moment.
 3. Open the scene in `Demo Scene/` and press **Play**.
 
+If you export to a place inside `Assets`, the folder is created next to the file. Otherwise it goes to `Assets/Runtime World Builder/`.
+
 ```
-Assets/Runtime World Builder/<World name>/
+<World name>/
 ├── <World name>.rwbworld   the whole world in one file
 ├── Demo Scene/             a ready scene with terrain, roads, water, trees, sky, sun and camera
 ├── Prefab/                 the world as one prefab, for any other scene
@@ -89,6 +93,30 @@ Assets/Runtime World Builder/<World name>/
 ```
 
 Everything in the folder is a copy, so you can change it without touching the original project. To open a `.rwbworld` file you received, go to **Tools > Runtime World Builder > Import World...** and choose **Create folder with demo scene**.
+
+### Opening an exported world again
+
+- **While playing, or in a built app:** press **Import / Export** at the bottom right, pick a world and confirm.
+- **In the editor:** use the World Editor window below.
+
+Terrain, roads, rivers and lakes come back, and roads and rivers keep their points, so you can still change them.
+
+### Saving while you work
+
+**Save...** and **Load...** on the **World** page ask for a folder. The world is saved in a folder with its own name, and saving the same name again replaces it. **Save** in the top bar writes to the same place again without asking.
+
+## Editing without Play mode
+
+Open **Tools > Runtime World Builder > World Editor**, then create a world or import a `.rwbworld` file.
+
+| Tab | What it does |
+|---|---|
+| **World** | New world, heightmap, add rows of chunks |
+| **Sculpt**, **Stamp** | Brushes and mountains, painted in the Scene view |
+| **Roads & Water** | Draw roads, rivers, lakes and ponds, or drag the points of existing ones |
+| **Import / Export** | Open and save `.rwbworld` files, or create the Unity folder |
+
+Changes show at once and Ctrl+Z works. The world is only displayed in your open scene and never saved into it, so **export it to keep it**. An unexported world does survive script reloads, Play mode and editor restarts.
 
 ## Standing in the world
 
@@ -105,6 +133,16 @@ Press **M** and click the ground to place a marker, then press **V** to walk. Th
 **Beside a road**
 
 ![Eye-level view from a grassy bank down to a road between the trees](docs/images/standing-roadside.jpg)
+
+## Installing the World Editor in another project
+
+The World Editor is a Unity package. You need Unity 6000.6 or newer, a URP project and Git LFS. In **Window > Package Manager > + > Install package from git URL...** paste:
+
+```
+https://github.com/Shravankit/Runtime-World-Builder.git?path=/Packages/com.shravankit.runtime-world-builder#v1.0.0
+```
+
+Then open **Tools > Runtime World Builder > World Editor**. The package holds the editor window only. For the in-game app, clone this project as described below.
 
 ## Getting started
 
@@ -146,9 +184,11 @@ git clone https://github.com/Shravankit/Runtime-World-Builder.git
 ## Current limitations
 
 - **Saving** keeps the terrain, but not roads, rivers or lakes.
+- **World files from older versions** open with roads and rivers that cannot be edited.
+- **The World Editor window** shows no GPU grass or weather. Undo steps are lost when scripts reload or you press Play.
 - **Bridges on steep rivers** get long and tall, because the deck has to clear the highest water. Cross where the river is fairly level.
 - **The sea and shore** are only scenery: you cannot walk on the shore.
-- **Exported folders** take several hundred MB, because they hold full copies of the textures. They still use this project's shaders and scripts.
+- **Exported folders** take several hundred MB, because they hold full copies of the textures. They still need the package's shaders and scripts.
 - **In a built app**, Export world writes only the `.rwbworld` file. The folder is made in the Unity Editor.
 - **Grass** in an exported scene appears in Play mode only.
 - **Time, rain and fog controls** need a `WeatherSystem` in the scene. `Test_Agent.unity` has one and `Test.unity` does not.
@@ -157,15 +197,15 @@ git clone https://github.com/Shravankit/Runtime-World-Builder.git
 ## Project layout
 
 ```
-Assets/_Runtime-World-Builder/
-├── Runtime/
-│   ├── World/       terrain chunks, painting, vegetation, grass, weather
-│   ├── Features/    roads, rivers, lakes, erosion, camera, walk mode
-│   ├── Import/      heightmaps and texture sets
-│   ├── Stamp/       heightmap stamps
-│   └── Export/      world packages
+Packages/com.shravankit.runtime-world-builder/   the installable package
+├── Editor/          World Editor window, import and folder export
+├── Runtime/         terrain, sculpting, stamps, roads, rivers, lakes, grass, world files
+├── Shaders/         water, road, bridge and sky
+└── Defaults/        ground textures, tree and settings for new worlds
+
+Assets/_Runtime-World-Builder/                   the in-game app, which uses the package
+├── Runtime/         tools, camera, walk mode, weather, save and load
 ├── UI/              the in-game interface (UI Toolkit)
-├── Shaders/         water, road and sky
 └── Scenes/          Test.unity is the one to open
 ```
 

@@ -19,6 +19,9 @@ namespace RuntimeWorldBuilder.Runtime.Features
         public static bool BlocksPointer => OverUI || PressStartedOnUI;
         public static bool Typing { get; private set; }
 
+        /// Screen area (top-left origin) of an OnGUI panel, which UI Toolkit does not know about. Empty = none.
+        public static Rect GuiPanel;
+
         static readonly List<UIDocument> docs = new();
         static float nextFind;
 
@@ -26,6 +29,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
         static void ResetStatics()
         {
             OverUI = PressStartedOnUI = Typing = false;
+            GuiPanel = default;
             docs.Clear();
             nextFind = 0f;
         }
@@ -54,7 +58,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
             }
 
             Vector2 screen = Input.touchCount > 0 ? Input.GetTouch(0).position : (Vector2)Input.mousePosition;
-            bool over = false, typing = false;
+            bool over = GuiPanel.Contains(new Vector2(screen.x, Screen.height - screen.y)), typing = false;
             foreach (var doc in docs)
             {
                 if (doc == null || !doc.isActiveAndEnabled) continue;

@@ -17,6 +17,7 @@ namespace RuntimeWorldBuilder.Data
     {
         const string Magic = "TCH1";
 
+        /// The folder of a save. slot is a name (saved in the default place) or a full path.
         public static string SlotPath(string slot) =>
             Path.Combine(Application.persistentDataPath, "TerrainSaves", slot);
 

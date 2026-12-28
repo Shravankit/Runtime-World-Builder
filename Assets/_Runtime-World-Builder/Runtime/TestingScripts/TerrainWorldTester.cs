@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using RuntimeWorldBuilder.Core.Service;
 using RuntimeWorldBuilder.Data;
+using RuntimeWorldBuilder.Runtime.Export;
 using RuntimeWorldBuilder.Runtime.Stamp;
 using RuntimeWorldBuilder.Runtime.World;
 using RuntimeWorldBuilder.SO.Biomes;
@@ -23,6 +24,9 @@ namespace RuntimeWorldBuilder.Runtime.Testing
 
         [Header("Save Slot")]
         [SerializeField] private string slot = "slot1";
+
+        // Where this world was last saved or loaded; null = not yet, so Save asks for a folder.
+        private string savePath;
 
         [Header("UI Toolkit")]
         [SerializeField] private UIDocument uiDocument;
@@ -134,7 +138,7 @@ namespace RuntimeWorldBuilder.Runtime.Testing
             RegisterButton("btn-load-world", LoadWorld);
 
             // Top bar controls
-            RegisterButton("btn-quick-save", SaveWorld);
+            RegisterButton("btn-quick-save", QuickSave);
             RegisterButton("btn-quick-load", LoadWorld);
 
             undoButton = root.Q<Button>("btn-undo");
@@ -558,37 +562,81 @@ namespace RuntimeWorldBuilder.Runtime.Testing
             }
         }
 
+        /// <summary>
+        /// World page: asks for the folder every time.
+        /// </summary>
         private void SaveWorld()
         {
             if (world == null)
             {
-                SetStatus("No terrain world to save.");
+                Tell("No terrain world to save.");
                 return;
             }
 
             UpdateSlotFromUI();
+            string path = WorldFolders.PickSave(slot);
+            if (path == null) Tell("Save cancelled.");
+            else SaveTo(path);
+        }
 
-            TerrainSerializer.Save(
-                world,
-                settings,
-                slot
-            );
+        /// <summary>
+        /// Top bar: saves to the same place again. Asks for a folder the first time, or when the name was changed.
+        /// </summary>
+        private void QuickSave()
+        {
+            UpdateSlotFromUI();
 
-            SetStatus($"Saved world '{slot}'.");
+            if (world != null && savePath != null && System.IO.Path.GetFileName(savePath) == slot) SaveTo(savePath);
+            else SaveWorld();
+        }
+
+        private void SaveTo(string path)
+        {
+            try
+            {
+                TerrainSerializer.Save(world, settings, path);
+                savePath = path;
+                Tell($"Saved to {path}", true);
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                Tell("Save failed: " + e.Message);
+            }
+        }
+
+        /// <summary>
+        /// Shows a message on the World page and in the status bar. saved = the world is now the same as its save.
+        /// </summary>
+        private void Tell(string message, bool saved = false)
+        {
+            SetStatus(message);
+            var ui = FindAnyObjectByType<RuntimeWorldBuilder.UI.RuntimeWorldBuilderUI>();
+            if (ui == null) return;
+            ui.SetStatusMessage(message);
+            if (saved) ui.MarkSaved();
         }
 
         private void LoadWorld()
         {
             if (world == null)
             {
-                SetStatus("No terrain world available.");
+                Tell("No terrain world available.");
                 return;
             }
 
             UpdateSlotFromUI();
 
+            // after a crash the autosave is named in the text field and loads without asking
+            string path = slot == AutoSave.Slot ? TerrainSerializer.SlotPath(slot) : WorldFolders.PickLoad(slot);
+            if (path == null)
+            {
+                Tell("Load cancelled.");
+                return;
+            }
+
             TerrainWorld loaded = TerrainSerializer.Load(
-                slot,
+                path,
                 settings,
                 biomeSettings,
                 library,
@@ -597,8 +645,17 @@ namespace RuntimeWorldBuilder.Runtime.Testing
 
             if (loaded == null)
             {
-                SetStatus("Load failed. Check Console.");
+                Tell(WorldFolders.IsWorld(path) ? "Load failed. Check Console." : "There is no saved world in " + path);
                 return;
+            }
+
+            // an autosave is not the world's own save, so the next Save asks where to put it
+            bool autosave = slot == AutoSave.Slot;
+            savePath = autosave ? null : path;
+            if (!autosave)
+            {
+                slot = System.IO.Path.GetFileName(path.TrimEnd('/', '\\'));
+                if (worldNameField != null) worldNameField.value = slot;
             }
 
             world.DestroyAll();
@@ -617,9 +674,91 @@ namespace RuntimeWorldBuilder.Runtime.Testing
             editValue = -1f;
             checksumBefore = -1;
 
-            SetStatus($"Loaded '{slot}' extent {world.Min} -> {world.Max}");
+            Tell($"Loaded '{slot}' extent {world.Min} -> {world.Max}", true);
 
             RefreshUndoRedoButtons();
+        }
+
+        // --------------------------------------------------
+        // IMPORT / EXPORT (.rwbworld)
+        // --------------------------------------------------
+
+        /// <summary>
+        /// Replaces the current world with an exported one. If the file cannot be used, the current world stays.
+        /// Returns a message for the user.
+        /// </summary>
+        public string ImportWorld(string path)
+        {
+            var warnings = new List<string>();
+            TerrainWorld imported;
+
+            try
+            {
+                var tool = FindFirstObjectByType<Features.WorldEditorTool>();
+                imported = WorldImportRuntime.Build(
+                    WorldPackage.Load(path),
+                    settings,
+                    biomeSettings,
+                    vegetationSettings,
+                    warnings,
+                    tool != null ? tool.Materials : new Features.FeatureMaterials()
+                );
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                SetStatus("Import failed: " + e.Message);
+                return status;
+            }
+
+            TerrainWorld old = world;
+            world = imported;
+            savePath = null;                // another world: do not save over the old one
+
+            // chunks added later get the same ground textures as the imported ones
+            foreach (var chunk in world.Chunks)
+            {
+                runtimeTerrainLayers = chunk.Terrain.terrainData.terrainLayers;
+                break;
+            }
+
+            ServiceRegistry.Register(settings);
+            ServiceRegistry.Register(world);
+            old?.DestroyAll();
+
+            editValue = -1f;
+            checksumBefore = -1;
+            FrameCamera();
+            RefreshUndoRedoButtons();
+
+            foreach (string w in warnings) Debug.LogWarning("[Import World] " + w);
+            SetStatus($"Imported '{System.IO.Path.GetFileNameWithoutExtension(path)}'" +
+                      (warnings.Count > 0 ? $" with {warnings.Count} warning(s), see the Console." : "."));
+            return status;
+        }
+
+        /// <summary>
+        /// Asks for a file and exports the current world to it. Returns a message for the user.
+        /// </summary>
+        public string ExportWorld()
+        {
+            if (world == null) return "There is no world to export.";
+            UpdateSlotFromUI();
+            string path = WorldFolders.PickExport(slot);
+            if (path == null) return "Export cancelled.";
+
+            try
+            {
+                world.FinishPendingWork();
+                WorldExporter.Export(world, path);
+                SetStatus($"Exported to {path}." + (Application.isEditor ? " Stop Play mode to get the folder with the demo scene." : ""));
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                SetStatus("Export failed: " + e.Message);
+            }
+            return status;
         }
 
         // --------------------------------------------------
