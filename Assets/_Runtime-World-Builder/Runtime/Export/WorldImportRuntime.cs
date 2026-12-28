@@ -65,7 +65,7 @@ namespace RuntimeWorldBuilder.Runtime.Export
             if (p.meshes.Count > 0 || p.clearings.Count > 0)
             {
                 importedRoot = new GameObject(ImportedFeaturesName);
-                WorldPackageBuilder.BuildMeshes(p, importedRoot.transform, Resolve, res);
+                WorldPackageBuilder.BuildMeshes(p, importedRoot.transform, Resolve, res, false);
                 AddClearings(p, importedRoot.transform);
             }
 
@@ -93,9 +93,10 @@ namespace RuntimeWorldBuilder.Runtime.Export
             }
         }
 
-        public static void ApplyGrass(WorldPackage.GrassSettingsData g)
+        public static void ApplyGrass(WorldPackage.GrassSettingsData g) => ApplyGrass(g, ProceduralGrass.Main);
+
+        public static void ApplyGrass(WorldPackage.GrassSettingsData g, ProceduralGrass pg)
         {
-            var pg = ProceduralGrass.Main;
             if (g == null || pg == null) return;
             pg.heightRange = g.heightRange; pg.widthRange = g.widthRange; pg.density = g.density;
             pg.windStrength = g.windStrength; pg.windSpeed = g.windSpeed; pg.windScale = g.windScale; pg.flutter = g.flutter;

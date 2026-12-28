@@ -180,6 +180,7 @@ namespace RuntimeWorldBuilder.UI
             Click("btn-save-world", MarkSaved);
             Click("btn-quick-load", () => { SetSaveState(true); SetStatusMessage("Loading world..."); });
             Click("btn-load-world", () => { SetSaveState(true); SetStatusMessage("Loading world..."); });
+            Click("btn-export-world", ExportWorld);
             Click("btn-hide-ui", ToggleUiHidden);
             Click("btn-show-ui", ToggleUiHidden);
         }
@@ -189,6 +190,35 @@ namespace RuntimeWorldBuilder.UI
             SetSaveState(true);
             var name = _root.Q<TextField>("txt-world-name")?.value;
             SetStatusMessage(string.IsNullOrEmpty(name) ? "World saved." : $"World saved to '{name}'.");
+        }
+
+        /// <summary>Exports the current world. The work starts a moment later, so the message is on screen before the app is busy.</summary>
+        private void ExportWorld()
+        {
+            void Say(string msg)
+            {
+                SetStatusMessage(msg);
+                if (_root.Q<Label>("lbl-export") is { } l) l.text = msg;
+            }
+
+            if (!Core.Service.ServiceRegistry.TryResolve<Runtime.World.TerrainWorld>(out var world)) { Say("There is no world to export."); return; }
+            if (world.PendingWorkCount > 0) { Say("The world is still being painted and planted. Try again in a moment."); return; }
+            Say("Exporting the world...");
+            _root.schedule.Execute(() =>
+            {
+                try
+                {
+                    string path = Runtime.Export.WorldExporter.Export(world, _root.Q<TextField>("txt-world-name")?.value);
+                    Say(Application.isEditor
+                        ? "Exported. Stop Play mode: the folder with the demo scene is created in Assets/Runtime World Builder."
+                        : $"Exported to {path}");
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                    Say("Export failed: " + e.Message);
+                }
+            }).ExecuteLater(100);
         }
 
         private void ToggleUiHidden()

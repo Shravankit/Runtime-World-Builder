@@ -89,11 +89,49 @@ namespace RuntimeWorldBuilder.Runtime.Export
         }
 
         /// Road / river / lake meshes, rebuilt under parent at their exact world positions.
-        public static void BuildMeshes(WorldPackage p, Transform parent, Resolver resolve, Result res)
+        /// surroundings = false leaves out the sea and shore (the running app makes its own).
+        public static void BuildMeshes(WorldPackage p, Transform parent, Resolver resolve, Result res, bool surroundings = true)
         {
             resolve ??= (_, _) => null;
             var matCache = new Dictionary<string, Material>();
-            foreach (var m in p.meshes) BuildMesh(m, parent, resolve, matCache, res);
+            foreach (var m in p.meshes)
+                if (surroundings || !m.path.StartsWith(WorldExporter.SurroundingsName + "/")) BuildMesh(p, m, parent, resolve, matCache, res);
+        }
+
+        /// A material from its stored values, on top of the asset it was based on.
+        public static Material BuildMaterial(WorldPackage.MaterialData d, Resolver resolve, Result res)
+        {
+            Material mat;
+            if (resolve(d.basis, typeof(Material)) is Material basis) mat = new Material(basis);
+            else
+            {
+                var sh = Shader.Find(d.shader);
+                if (sh == null)
+                {
+                    sh = Shader.Find("Universal Render Pipeline/Lit");
+                    res.warnings.Add($"Shader '{d.shader}' not found: '{d.name}' looks plain.");
+                }
+                mat = new Material(sh);
+            }
+            mat.name = d.name;
+            foreach (var (n, v) in d.floats) if (mat.HasProperty(n)) mat.SetFloat(n, v);
+            foreach (var (n, v) in d.vectors)
+            {
+                int at = mat.shader.FindPropertyIndex(n);
+                if (at < 0) continue;
+                if (mat.shader.GetPropertyType(at) == ShaderPropertyType.Color) mat.SetColor(n, v);     // colour space conversion
+                else mat.SetVector(n, v);
+            }
+            foreach (var (n, t, st) in d.textures)
+            {
+                if (!mat.HasProperty(n)) continue;
+                if (!t.IsEmpty && resolve(t, typeof(Texture)) is Texture tex) mat.SetTexture(n, tex);
+                mat.SetTextureScale(n, new Vector2(st.x, st.y));
+                mat.SetTextureOffset(n, new Vector2(st.z, st.w));
+            }
+            foreach (var k in d.keywords) mat.EnableKeyword(k);
+            mat.renderQueue = d.renderQueue;
+            return mat;
         }
 
         // ------------------------------------------------------------------ terrain
@@ -263,7 +301,7 @@ namespace RuntimeWorldBuilder.Runtime.Export
         }
 
         // ------------------------------------------------------------------ meshes
-        static void BuildMesh(WorldPackage.MeshObjectData m, Transform root, Resolver resolve,
+        static void BuildMesh(WorldPackage p, WorldPackage.MeshObjectData m, Transform root, Resolver resolve,
             Dictionary<string, Material> matCache, Result res)
         {
             var parent = EnsurePath(root, m.path, out string leaf);
@@ -294,8 +332,11 @@ namespace RuntimeWorldBuilder.Runtime.Export
             for (int i = 0; i < mats.Length; i++)
             {
                 var r = m.materials[i];
-                string key = r.guid + "|" + r.name + "|" + m.materialShaders[i];
-                if (!matCache.TryGetValue(key, out var mat))
+                int own = m.materialData != null && i < m.materialData.Length ? m.materialData[i] : -1;
+                string key = own >= 0 ? "#" + own : r.guid + "|" + r.name + "|" + m.materialShaders[i];
+                if (!matCache.TryGetValue(key, out var mat) && own >= 0)
+                    matCache[key] = mat = BuildMaterial(p.materials[own], resolve, res);
+                else if (mat == null)
                 {
                     mat = resolve(r, typeof(Material)) as Material;
                     if (mat == null && !r.IsEmpty)

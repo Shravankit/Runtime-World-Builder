@@ -14,6 +14,26 @@ namespace RuntimeWorldBuilder.Runtime.Export
     public static class WorldExporter
     {
         public const string FeatureRootName = "RoadsAndWater";
+        public const string SurroundingsName = "Surroundings";      // the sea and shore around the terrain
+        /// Editor only: files exported in Play mode that still have to become a folder with a demo scene (one per line).
+        public const string PendingKey = "RuntimeWorldBuilder.PendingExports";
+
+        /// Exports the world to persistentDataPath/WorldExports/<name>.rwbworld and returns the path. In the Editor the file
+        /// is also queued: WorldFolderBuilder turns it into a folder of assets when Play mode ends.
+        public static string Export(TerrainWorld world, string worldName)
+        {
+            var p = Capture(world, worldName);
+            string dir = System.IO.Path.Combine(Application.persistentDataPath, "WorldExports"), file = p.name;
+            foreach (char c in System.IO.Path.GetInvalidFileNameChars()) file = file.Replace(c, '_');
+            System.IO.Directory.CreateDirectory(dir);
+            string path = System.IO.Path.Combine(dir, file + "." + WorldPackage.Extension);
+            p.Save(path);
+#if UNITY_EDITOR
+            string pending = UnityEditor.SessionState.GetString(PendingKey, "");
+            if (!("\n" + pending).Contains("\n" + path + "\n")) UnityEditor.SessionState.SetString(PendingKey, pending + path + "\n");
+#endif
+            return path;
+        }
 
         public static WorldPackage Capture(TerrainWorld world, string worldName)
         {
@@ -28,6 +48,7 @@ namespace RuntimeWorldBuilder.Runtime.Export
             var layerIdx = new Dictionary<TerrainLayer, int>();
             var treeIdx = new Dictionary<GameObject, int>();
             var detailIdx = new Dictionary<string, int>();
+            var matIdx = new Dictionary<string, int>();
 
             foreach (var d in world.Chunks)
             {
@@ -40,7 +61,10 @@ namespace RuntimeWorldBuilder.Runtime.Export
             // scene-root objects only (an imported group contains children with the same names)
             foreach (var go in UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects())
                 if (go.name == FeatureRootName || go.name == WorldImportRuntime.ImportedFeaturesName)
-                    CaptureMeshes(p, go.transform);       // live roads/water, and any from an earlier import
+                    CaptureMeshes(p, go.transform, "", matIdx);       // live roads/water, and any from an earlier import
+            var surroundings = Object.FindAnyObjectByType<SurroundingWater>();
+            if (surroundings != null) CaptureMeshes(p, surroundings.transform, SurroundingsName + "/", matIdx);
+            p.look = CaptureLook(p, matIdx);
 
             foreach (var (line, tree, grass) in VegetationClearings.ActiveLines())
                 p.clearings.Add(new WorldPackage.ClearingData { line = (Vector2[])line.Clone(), treeRadius = tree, grassRadius = grass });
@@ -178,11 +202,11 @@ namespace RuntimeWorldBuilder.Runtime.Export
         }
 
         // ------------------------------------------------------------------ roads / water
-        static void CaptureMeshes(WorldPackage p, Transform root)
+        static void CaptureMeshes(WorldPackage p, Transform root, string prefix, Dictionary<string, int> matIdx)
         {
             foreach (var mf in root.GetComponentsInChildren<MeshFilter>(false))
             {
-                var mesh = mf.sharedMesh;
+                var mesh = DrawCallOptimizer.SourceMesh(mf);
                 var mr = mf.GetComponent<MeshRenderer>();
                 if (mesh == null || mr == null || !mr.enabled) continue;
                 if (!mesh.isReadable) { Debug.LogWarning($"[Export] Mesh '{mesh.name}' is not readable, skipped."); continue; }
@@ -190,7 +214,7 @@ namespace RuntimeWorldBuilder.Runtime.Export
                 var tr = mf.transform;
                 var m = new WorldPackage.MeshObjectData
                 {
-                    path = PathOf(tr, root),           // relative to the group: "Lake/Lake", "Road 1/Road/Road_0"
+                    path = prefix + PathOf(tr, root),           // relative to the group: "Lake/Lake", "Road 1/Road/Road_0"
                     position = tr.position, rotation = tr.rotation, scale = tr.lossyScale,
                     meshName = mesh.name,
                     vertices = mesh.vertices,
@@ -206,6 +230,9 @@ namespace RuntimeWorldBuilder.Runtime.Export
                 };
                 for (int s = 0; s < mesh.subMeshCount; s++)
                     m.subMeshes.Add(new WorldPackage.SubMeshData { triangles = mesh.GetTriangles(s) });
+                MaterialPropertyBlock block = null;
+                if (mr.HasPropertyBlock()) mr.GetPropertyBlock(block = new MaterialPropertyBlock());
+                m.materialData = Array.ConvertAll(mr.sharedMaterials, x => AddMaterial(p, x, block, matIdx));
                 foreach (var mat in mr.sharedMaterials)
                 {
                     m.materials.Add(Ref(mat));
@@ -213,6 +240,72 @@ namespace RuntimeWorldBuilder.Runtime.Export
                 }
                 p.meshes.Add(m);
             }
+        }
+
+        /// Stores the values of a material that is no asset, or whose renderer overrides some of them (a river's width).
+        /// Returns its index, or -1 when the plain asset says it all.
+        static int AddMaterial(WorldPackage p, Material mat, MaterialPropertyBlock block, Dictionary<string, int> idx)
+        {
+            if (mat == null || mat.shader == null) return -1;
+            var basis = Ref(mat);
+            bool asset = !string.IsNullOrEmpty(basis.guid);
+            var d = new WorldPackage.MaterialData { name = mat.name, shader = mat.shader.name, renderQueue = mat.renderQueue };
+            if (asset) d.basis = basis;
+            else d.keywords.AddRange(mat.shaderKeywords);
+
+            string key = mat.GetEntityId().ToString();
+            var sh = mat.shader;
+            for (int i = 0; i < sh.GetPropertyCount(); i++)
+            {
+                string n = sh.GetPropertyName(i);
+                switch (sh.GetPropertyType(i))
+                {
+                    case ShaderPropertyType.Float:
+                    case ShaderPropertyType.Range:
+                        bool changed = block != null && block.HasFloat(n);
+                        if (!changed && asset) break;
+                        float v = changed ? block.GetFloat(n) : mat.GetFloat(n);
+                        d.floats.Add((n, v));
+                        if (changed) key += $"|{n}={v:R}";
+                        break;
+                    case ShaderPropertyType.Color when !asset: d.vectors.Add((n, mat.GetColor(n))); break;
+                    case ShaderPropertyType.Vector when !asset: d.vectors.Add((n, mat.GetVector(n))); break;
+                    case ShaderPropertyType.Texture when !asset:
+                        Vector2 sc = mat.GetTextureScale(n), of = mat.GetTextureOffset(n);
+                        d.textures.Add((n, Ref(mat.GetTexture(n)), new Vector4(sc.x, sc.y, of.x, of.y)));
+                        break;
+                }
+            }
+            if (asset && d.floats.Count == 0) return -1;
+            if (!idx.TryGetValue(key, out int at)) { idx[key] = at = p.materials.Count; p.materials.Add(d); }
+            return at;
+        }
+
+        /// Sky, sun, ambient light, fog and the camera as they are right now.
+        static WorldPackage.LookData CaptureLook(WorldPackage p, Dictionary<string, int> matIdx)
+        {
+            var look = new WorldPackage.LookData
+            {
+                sky = AddMaterial(p, RenderSettings.skybox, null, matIdx), skyAsset = Ref(RenderSettings.skybox),
+                reflection = Ref(RenderSettings.defaultReflectionMode == DefaultReflectionMode.Custom
+                    ? RenderSettings.customReflectionTexture : ReflectionProbe.defaultTexture),
+                reflectionIntensity = RenderSettings.reflectionIntensity,
+                ambientSky = RenderSettings.ambientSkyColor, ambientEquator = RenderSettings.ambientEquatorColor,
+                ambientGround = RenderSettings.ambientGroundColor,
+                fog = RenderSettings.fog, fogMode = (int)RenderSettings.fogMode, fogColor = RenderSettings.fogColor,
+                fogDensity = RenderSettings.fogDensity, fogStart = RenderSettings.fogStartDistance, fogEnd = RenderSettings.fogEndDistance,
+                sunColor = Color.white, sunIntensity = 1f, sunRotation = Quaternion.Euler(50f, -30f, 0f),
+                cameraRotation = Quaternion.identity, fov = 60f, near = 0.3f, far = 5000f,
+            };
+            var sun = RenderSettings.sun;
+            if (sun != null) { look.sunColor = sun.color; look.sunIntensity = sun.intensity; look.sunRotation = sun.transform.rotation; }
+            var cam = Camera.main;
+            if (cam != null)
+            {
+                look.cameraPosition = cam.transform.position; look.cameraRotation = cam.transform.rotation;
+                look.fov = cam.fieldOfView; look.near = cam.nearClipPlane; look.far = cam.farClipPlane;
+            }
+            return look;
         }
 
         static string PathOf(Transform t, Transform stop)

@@ -33,6 +33,8 @@ namespace RuntimeWorldBuilder.Data
         public List<MeshObjectData> meshes = new();
         public List<ClearingData> clearings = new();       // keeps trees / GPU grass off roads and water
         public GrassSettingsData grass;                    // ProceduralGrass look (null = keep the scene's)
+        public List<MaterialData> materials = new();       // materials that exist only at runtime (see MeshObjectData)
+        public LookData look;                              // sky, light, fog and camera (null = older file)
 
         // ------------------------------------------------------------------ data
         public sealed class AssetRef
@@ -106,6 +108,31 @@ namespace RuntimeWorldBuilder.Data
 
         public sealed class SubMeshData { public int[] triangles; }
 
+        /// A material made or changed while the app runs: the asset it is based on (if any) plus its values.
+        public sealed class MaterialData
+        {
+            public AssetRef basis = new();
+            public string name = "", shader = "";
+            public List<(string name, float value)> floats = new();
+            public List<(string name, Vector4 value)> vectors = new();                      // colours too
+            public List<(string name, AssetRef texture, Vector4 scaleOffset)> textures = new();
+            public List<string> keywords = new();
+            public int renderQueue = -1;
+        }
+
+        /// What the demo scene needs besides the world itself.
+        public sealed class LookData
+        {
+            public int sky = -1;                      // index in WorldPackage.materials
+            public AssetRef skyAsset = new(), reflection = new();
+            public Color ambientSky, ambientEquator, ambientGround, fogColor, sunColor;
+            public float reflectionIntensity, fogDensity, fogStart, fogEnd, sunIntensity, fov, near, far;
+            public bool fog;
+            public int fogMode;
+            public Vector3 cameraPosition;
+            public Quaternion cameraRotation, sunRotation;
+        }
+
         public sealed class MeshObjectData
         {
             public string path;                        // "RoadsAndWater/Road/Road_0"
@@ -119,6 +146,7 @@ namespace RuntimeWorldBuilder.Data
             public List<SubMeshData> subMeshes = new();
             public List<AssetRef> materials = new();
             public List<string> materialShaders = new();
+            public int[] materialData;                // per material: index in WorldPackage.materials, -1 = the plain asset
             public bool collider, castShadows, receiveShadows;
             public int layer;
         }
@@ -210,6 +238,28 @@ namespace RuntimeWorldBuilder.Data
                 w.Write(grass.flutter); w.Write(grass.windAngle); w.Write(grass.pushStrength); w.Write(grass.playerRadius);
                 w.Write(grass.recoverTime);
             }
+
+            // ---- demo scene extras (added later again) ----
+            w.Write(materials.Count);
+            foreach (var m in materials)
+            {
+                W(w, m.basis); w.Write(m.name); w.Write(m.shader); w.Write(m.renderQueue);
+                w.Write(m.floats.Count); foreach (var (n, v) in m.floats) { w.Write(n); w.Write(v); }
+                w.Write(m.vectors.Count); foreach (var (n, v) in m.vectors) { w.Write(n); W(w, (Color)v); }
+                w.Write(m.textures.Count); foreach (var (n, t, st) in m.textures) { w.Write(n); W(w, t); W(w, (Color)st); }
+                w.Write(m.keywords.Count); foreach (var k in m.keywords) w.Write(k);
+            }
+            foreach (var m in meshes) W(w, m.materialData);
+            w.Write(look != null);
+            if (look != null)
+            {
+                w.Write(look.sky); W(w, look.skyAsset); W(w, look.reflection);
+                W(w, look.ambientSky); W(w, look.ambientEquator); W(w, look.ambientGround); W(w, look.fogColor); W(w, look.sunColor);
+                w.Write(look.reflectionIntensity); w.Write(look.fogDensity); w.Write(look.fogStart); w.Write(look.fogEnd);
+                w.Write(look.sunIntensity); w.Write(look.fov); w.Write(look.near); w.Write(look.far);
+                w.Write(look.fog); w.Write(look.fogMode);
+                W(w, look.cameraPosition); W(w, look.cameraRotation); W(w, look.sunRotation);
+            }
         }
 
         // ------------------------------------------------------------------ read
@@ -300,8 +350,30 @@ namespace RuntimeWorldBuilder.Data
                         flutter = r.ReadSingle(), windAngle = r.ReadSingle(), pushStrength = r.ReadSingle(), playerRadius = r.ReadSingle(),
                         recoverTime = r.ReadSingle(),
                     };
+
+                n = r.ReadInt32();
+                for (int i = 0; i < n; i++)
+                {
+                    var m = new MaterialData { basis = RRef(r), name = r.ReadString(), shader = r.ReadString(), renderQueue = r.ReadInt32() };
+                    for (int k = r.ReadInt32(); k > 0; k--) m.floats.Add((r.ReadString(), r.ReadSingle()));
+                    for (int k = r.ReadInt32(); k > 0; k--) m.vectors.Add((r.ReadString(), RCol(r)));
+                    for (int k = r.ReadInt32(); k > 0; k--) m.textures.Add((r.ReadString(), RRef(r), RCol(r)));
+                    for (int k = r.ReadInt32(); k > 0; k--) m.keywords.Add(r.ReadString());
+                    p.materials.Add(m);
+                }
+                foreach (var m in p.meshes) m.materialData = RI32(r);
+                if (r.ReadBoolean())
+                    p.look = new LookData
+                    {
+                        sky = r.ReadInt32(), skyAsset = RRef(r), reflection = RRef(r),
+                        ambientSky = RCol(r), ambientEquator = RCol(r), ambientGround = RCol(r), fogColor = RCol(r), sunColor = RCol(r),
+                        reflectionIntensity = r.ReadSingle(), fogDensity = r.ReadSingle(), fogStart = r.ReadSingle(), fogEnd = r.ReadSingle(),
+                        sunIntensity = r.ReadSingle(), fov = r.ReadSingle(), near = r.ReadSingle(), far = r.ReadSingle(),
+                        fog = r.ReadBoolean(), fogMode = r.ReadInt32(),
+                        cameraPosition = RV3(r), cameraRotation = RQ(r), sunRotation = RQ(r),
+                    };
             }
-            catch (EndOfStreamException) { /* file from before clearings / grass were exported */ }
+            catch (EndOfStreamException) { /* file from before clearings / grass / materials and look were exported */ }
             return p;
         }
 

@@ -55,6 +55,7 @@ namespace RuntimeWorldBuilder.Runtime.World
         readonly HashSet<EntityId> tunedMaterials = new();
         readonly Dictionary<EntityId, float> firstSeen = new();
         readonly HashSet<EntityId> batched = new();
+        static readonly Dictionary<MeshFilter, Mesh> sources = new();     // batched filter -> the mesh it had before
         float nextScan;
         int lastTerrainCount = -1;
 
@@ -154,8 +155,16 @@ namespace RuntimeWorldBuilder.Runtime.World
                 if (r.gameObject.name.Contains("Water")) r.shadowCastingMode = ShadowCastingMode.Off;
             }
             // Merges same-material meshes into one draw. Mesh colliders keep their own meshes, so picking still works.
-            if (renderers.Length > 1) StaticBatchingUtility.Combine(root);
+            if (renderers.Length <= 1) return;
+            foreach (var gone in new List<MeshFilter>(sources.Keys)) if (gone == null) sources.Remove(gone);
+            foreach (var mf in root.GetComponentsInChildren<MeshFilter>())
+                if (mf.sharedMesh != null && mf.sharedMesh.isReadable) sources[mf] = mf.sharedMesh;
+            StaticBatchingUtility.Combine(root);
         }
+
+        /// The mesh of an object as it was built. Batching swaps it for a merged one that cannot be read or exported.
+        public static Mesh SourceMesh(MeshFilter mf) =>
+            mf.sharedMesh != null && !mf.sharedMesh.isReadable && sources.TryGetValue(mf, out var m) && m != null ? m : mf.sharedMesh;
 
         void EnableInstancing(Material m)
         {

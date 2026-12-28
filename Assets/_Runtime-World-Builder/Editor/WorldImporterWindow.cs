@@ -87,6 +87,7 @@ namespace RuntimeWorldBuilder.EditorTools
             using (new EditorGUI.DisabledScope(preview == null || EditorApplication.isPlayingOrWillChangePlaymode))
             {
                 if (GUILayout.Button("Import", GUILayout.Height(30))) Import();
+                if (GUILayout.Button("Create folder with demo scene", GUILayout.Height(30))) WorldFolderBuilder.Create(preview, filePath);
             }
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 EditorGUILayout.HelpBox("Exit Play mode to import (assets made in Play mode would be lost).", MessageType.Warning);
@@ -161,7 +162,7 @@ namespace RuntimeWorldBuilder.EditorTools
         }
 
         /// Layer textures that are not in this project are written as PNG files so they import as normal textures.
-        static void WriteEmbeddedTextures(WorldPackage p, string folder, Dictionary<string, Object> created)
+        internal static void WriteEmbeddedTextures(WorldPackage p, string folder, Dictionary<string, Object> created)
         {
             var pending = new List<(string path, WorldPackage.TextureData tex)>();
             foreach (var l in p.layers)
@@ -190,6 +191,14 @@ namespace RuntimeWorldBuilder.EditorTools
             foreach (var (path, t) in pending) created[Key(t.asset)] = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }
 
+        /// Saves a TerrainData made in memory. Creating the asset resets its painted layers to the first one, so they are written again.
+        internal static void SaveTerrainData(TerrainData td, string path)
+        {
+            var painted = td.GetAlphamaps(0, 0, td.alphamapWidth, td.alphamapHeight);
+            AssetDatabase.CreateAsset(td, path);
+            if (painted.GetLength(2) > 0) td.SetAlphamaps(0, 0, painted);
+        }
+
         static void SaveAssets(WorldPackageBuilder.Result r, string folder)
         {
             // terrain layers first (TerrainData references them)
@@ -207,7 +216,7 @@ namespace RuntimeWorldBuilder.EditorTools
             {
                 var t = r.terrains[i];
                 EditorUtility.DisplayProgressBar("Import World", $"Saving {t.name}", 0.6f + 0.3f * i / Mathf.Max(1, r.terrains.Count));
-                AssetDatabase.CreateAsset(t.terrainData, $"{folder}/Terrain/{Safe(t.name)}.asset");
+                SaveTerrainData(t.terrainData, $"{folder}/Terrain/{Safe(t.name)}.asset");
                 var col = t.GetComponent<TerrainCollider>();
                 if (col != null) col.terrainData = t.terrainData;
             }
@@ -244,7 +253,7 @@ namespace RuntimeWorldBuilder.EditorTools
             return ResolveExisting(r, type);
         }
 
-        static Object ResolveExisting(WorldPackage.AssetRef r, Type type)
+        internal static Object ResolveExisting(WorldPackage.AssetRef r, Type type)
         {
             if (r == null || r.IsEmpty) return null;
             if (!string.IsNullOrEmpty(r.guid))
@@ -268,10 +277,10 @@ namespace RuntimeWorldBuilder.EditorTools
             return null;
         }
 
-        static string Key(WorldPackage.AssetRef r) => r.guid + "|" + r.name;
+        internal static string Key(WorldPackage.AssetRef r) => r.guid + "|" + r.name;
 
         // ------------------------------------------------------------------ paths
-        static string Safe(string s)
+        internal static string Safe(string s)
         {
             foreach (char c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
             return string.IsNullOrWhiteSpace(s) ? "World" : s.Trim();
@@ -285,7 +294,7 @@ namespace RuntimeWorldBuilder.EditorTools
             return abs.StartsWith(data + "/") ? "Assets" + abs.Substring(data.Length) : null;
         }
 
-        static string UniqueFolder(string path)
+        internal static string UniqueFolder(string path)
         {
             EnsureFolder(Path.GetDirectoryName(path).Replace('\\', '/'));
             string unique = AssetDatabase.GenerateUniqueAssetPath(path);
@@ -293,7 +302,7 @@ namespace RuntimeWorldBuilder.EditorTools
             return unique;
         }
 
-        static void EnsureFolder(string path)
+        internal static void EnsureFolder(string path)
         {
             if (AssetDatabase.IsValidFolder(path)) return;
             string parent = Path.GetDirectoryName(path).Replace('\\', '/');

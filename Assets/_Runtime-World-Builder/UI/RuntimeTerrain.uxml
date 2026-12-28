@@ -319,6 +319,10 @@
                             <ui:Button name="btn-save-world" text="Save" class="btn btn--primary btn-end" />
                         </ui:VisualElement>
 
+                        <ui:Label text="EXPORT WORLD" class="section-title" />
+                        <ui:Button name="btn-export-world" tooltip="Terrain, textures, roads, bridges, water, trees, sky and light, with a demo scene" text="Export world" class="btn btn--primary btn-full" />
+                        <ui:Label name="lbl-export" text="Saves everything you built under the name above, for use in another scene." class="note" />
+
                         <ui:Label text="EXPAND WORLD" class="section-title" />
                         <ui:VisualElement class="dpad">
                             <ui:Button name="btn-expand-pos-z" tooltip="Add a row of chunks to the north" text="+Z" class="dpad-btn" />
