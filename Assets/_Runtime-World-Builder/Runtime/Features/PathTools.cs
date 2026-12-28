@@ -18,8 +18,13 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 for (int k = 0; k < 16; k++) dense.Add(CR(p0, p1, p2, p3, k / 16f));
             }
             dense.Add(p[p.Count - 1]);
+            return Even(dense, spacing);
+        }
 
-            res.Add(dense[0]);
+        /// Points every `spacing` metres along a polyline, cutting straight between its points.
+        public static List<Vector2> Even(IList<Vector2> dense, float spacing)
+        {
+            var res = new List<Vector2> { dense[0] };
             float next = spacing, run = 0f;
             for (int i = 1; i < dense.Count; i++)
             {

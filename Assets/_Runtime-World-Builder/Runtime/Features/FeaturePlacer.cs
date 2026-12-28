@@ -153,7 +153,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
                     road.width = Slider("Width", road.width, 3f, 20f);
                     road.shoulder = Slider("Shoulder", road.shoulder, 1f, 20f);
                     road.maxGrade = Slider("Max grade", road.maxGrade, 0.02f, 0.4f);
-                    road.bridgeClearance = Slider("Bridge height", road.bridgeClearance, 1f, 10f);
+                    road.deckAboveWater = Slider("Bridge height", road.deckAboveWater, 1f, 10f);
                     break;
                 case Mode.River:
                     riverWidth = Slider("Width", riverWidth, 4f, 60f);

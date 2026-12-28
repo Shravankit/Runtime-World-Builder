@@ -14,7 +14,10 @@ namespace RuntimeWorldBuilder.Runtime.Features
         public float width = 8f;
         public float shoulder = 6f;            // minimum blend zone (the bank below normally reaches further)
         [Range(0.02f, 0.4f)] public float maxGrade = 0.12f;   // rise / run
-        public float bridgeClearance = 3f;     // deck height above the water surface
+        [Tooltip("Height of a bridge deck above the water. Low = an almost flat bridge from bank to bank.")]
+        public float deckAboveWater = 1.6f;
+        [Tooltip("Steepest climb onto a bridge (rise / run).")]
+        [Range(0.03f, 0.2f)] public float maxBridgeGrade = 0.07f;
         public float deckThickness = 0.8f;
 
         [Header("Natural look")]
@@ -73,19 +76,31 @@ namespace RuntimeWorldBuilder.Runtime.Features
             var pts = st.followTerrain
                 ? RoadRouter.Route(world, s, control, st, Spacing)
                 : PathSpline.Sample(control, Spacing);
+            float maxH = s.maxHeight, hw = st.width * 0.5f;
+            Physics.SyncTransforms();                   // other roads and bridges are found by their colliders
+            ReachLand(world, pts, st, maxH, parent);
             int n = pts.Count;
             if (n < 2) return false;
-            float maxH = s.maxHeight, hw = st.width * 0.5f;
 
             // 1) terrain height + water detection along the path (water must already exist to be detected)
             var h = new float[n]; var lvl = new float[n]; var water = new bool[n];
+            var wet = new bool[n];                      // over the water or right beside it: the road must stay above its level
+            const float AboveShore = 0.5f;
             float lastH = 0f;
             for (int i = 0; i < n; i++)
             {
                 if (world.TrySampleHeight01(pts[i].x, pts[i].y, out float h01)) lastH = h01 * maxH;
                 h[i] = lastH;
                 lvl[i] = float.MinValue;
-                if (WaterRegistry.TryGet(pts[i].x, pts[i].y, hw + 1.5f, out float lv)) { water[i] = true; lvl[i] = lv; }
+                if (WaterRegistry.TryGet(pts[i].x, pts[i].y, hw + 1.5f, out float lv)) { water[i] = wet[i] = true; lvl[i] = lv; }
+                else if (WaterRegistry.TryGet(pts[i].x, pts[i].y, hw + Mathf.Max(0f, st.verge) + 4f, out lv))
+                {
+                    // beside steep rapids the water next to the upper edge of the road stands higher than next to its middle
+                    float side = hw + Mathf.Max(0f, st.verge);
+                    foreach (var o in new[] { Vector2.up, Vector2.down, Vector2.left, Vector2.right })
+                        if (WaterRegistry.TryGet(pts[i].x + o.x * side, pts[i].y + o.y * side, side, out float lo)) lv = Mathf.Max(lv, lo);
+                    wet[i] = true; lvl[i] = lv + AboveShore - st.deckAboveWater;
+                }
             }
 
             // bridge = water samples + 2 samples of landing on each bank
@@ -108,24 +123,15 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 y = tmp;
             }
 
-            // bridge decks: straight between the two banks, always above the water
-            var bridgeRuns = new List<Vector2Int>();
+            // bridges start as a straight line between the two banks; 2a raises them clear of the water
             for (int i = 0; i < n;)
             {
                 if (!isB[i]) { i++; continue; }
                 int a = i;
                 while (i < n && isB[i]) i++;
                 int b = i - 1;
-                bridgeRuns.Add(new Vector2Int(a, b));
-
-                float runLvl = float.MinValue;
-                for (int k = a; k <= b; k++) runLvl = Mathf.Max(runLvl, lvl[k]);
                 float ya = a > 0 ? y[a - 1] : h[a], yb = b < n - 1 ? y[b + 1] : h[b];
-                for (int k = a; k <= b; k++)
-                {
-                    float t = (k - a + 1) / (float)(b - a + 2);
-                    y[k] = Mathf.Max(Mathf.Lerp(ya, yb, t), runLvl + st.bridgeClearance);
-                }
+                for (int k = a; k <= b; k++) y[k] = Mathf.Lerp(ya, yb, (k - a + 1) / (float)(b - a + 2));
             }
 
             // grade limit, then keep the road close to the real ground (no deep trenches, no tall walls).
@@ -159,7 +165,6 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 var tmp = (float[])y.Clone();
                 for (int i = 0; i < n; i++)
                 {
-                    if (isB[i]) continue;
                     float sum = 0f;
                     for (int k = -10; k <= 10; k++) sum += y[Mathf.Clamp(i + k, 0, n - 1)];
                     tmp[i] = sum / 21f;
@@ -169,22 +174,21 @@ namespace RuntimeWorldBuilder.Runtime.Features
             for (int i = 1; i < n; i++) y[i] = Mathf.Clamp(y[i], y[i - 1] - g, y[i - 1] + g);
             for (int i = n - 2; i >= 0; i--) y[i] = Mathf.Clamp(y[i], y[i + 1] - g, y[i + 1] + g);
 
-            // 2b) junctions: where this road crosses another one, meet it at that road's surface height,
+            // 2a) junctions: where this road meets another road or bridge, it takes that surface's height,
             //     easing in over the approach so neither road is cut away or left floating
-            Physics.SyncTransforms();
-            var sink = new bool[n];
+            var sink = new bool[n]; var onDeck = new bool[n]; var meets = new bool[n];
             const float Approach = 30f;
             int span = Mathf.CeilToInt(Approach / Spacing);
             var wgt = new float[n]; var target = new float[n];
             for (int i = 0; i < n; i++)
             {
-                if (isB[i]) continue;
-                float other = OtherRoadY(pts[i], maxH, parent);
+                float other = OtherRoadY(pts[i], maxH, parent, out onDeck[i]);
                 if (float.IsNaN(other)) continue;
+                meets[i] = true;
                 for (int k = -span; k <= span; k++)
                 {
                     int j = i + k;
-                    if (j < 0 || j >= n || isB[j]) continue;
+                    if (j < 0 || j >= n) continue;
                     float w = Mathf.SmoothStep(0f, 1f, 1f - Mathf.Abs(k) / (span + 1f));
                     if (w > wgt[j]) { wgt[j] = w; target[j] = other - (st.surfaceThickness - GroundBelowSurface); }
                     if (Mathf.Abs(k) <= 3) sink[j] = true;     // inside / at the edge of the other road
@@ -192,13 +196,24 @@ namespace RuntimeWorldBuilder.Runtime.Features
             }
             for (int i = 0; i < n; i++) if (wgt[i] > 0f) y[i] = Mathf.Lerp(y[i], target[i], wgt[i]);
 
+            // 2b) raise the road over the water with long, gentle ramps. This comes after the grade limit, which would
+            //     otherwise pull the deck back down to the banks (and under a steep river). The ramps end where the road
+            //     ends or meets another road, so a bridge never stops in the air.
+            for (int i = 0; i < n; i++) if (onDeck[i]) wet[i] = false;      // the other bridge is already high enough
+            meets[0] = meets[n - 1] = true;
+            var lift = BridgeModel.Lift(y, lvl, wet, st.deckAboveWater, st.maxBridgeGrade, Spacing);
+            BridgeModel.ComeDown(lift, wet, meets);
+            for (int i = 0; i < n; i++) y[i] += lift[i];
+            var bridgeRuns = ExtendBridges(isB, water, onDeck, lift, y, h);
+            var toBridge = BridgeFade(isB);
+
             // 3) carve / fill terrain along land segments: flat road + verge, then a gentle bank
             //    that slopes at a fixed gradient (with a rounded crest) until it meets natural ground.
             var prof = new List<Vector3>(n);
             for (int i = 0; i < n; i++) prof.Add(new Vector3(pts[i].x, y[i], pts[i].y));
 
             var segOn = new bool[n - 1];
-            for (int i = 0; i < n - 1; i++) segOn[i] = !isB[i] && !isB[i + 1];
+            for (int i = 0; i < n - 1; i++) segOn[i] = !isB[i] && !isB[i + 1] && !onDeck[i] && !onDeck[i + 1];
 
             float fillRun = Mathf.Max(1f, st.sideSlope), cutRun = Mathf.Max(0.75f, st.cutSlope);
             float flatHw = hw + Mathf.Max(0f, st.verge);
@@ -247,18 +262,29 @@ namespace RuntimeWorldBuilder.Runtime.Features
             float reach = hw + reachSide;
 
             var raster = new PathRaster(prof, reach, s.CellSpacing, segOn);
+            var whole = bridgeRuns.Count > 0 ? new PathRaster(prof, reach, s.CellSpacing) : raster;     // land and bridges
+            // the closest part of the road is a bridge, not a road on the ground
+            bool AtBridge(float wx, float wz, float d, out float dWhole, out float yWhole)
+                => whole.TrySample(wx, wz, out dWhole, out yWhole) && dWhole < d - 0.01f;
             var settle = new SettleGrid(world, s, raster);              // natural ground, before the road touches it
-            var others = new RoadMask(raster, maxH, parent);            // ground under other roads: banks keep off it
+            var others = new RoadMask(raster, maxH, parent);            // other roads' beds and river channels: banks keep off
             world.ModifyHeights("Road", raster.Min, raster.Max, (wx, wz, cur01) =>
             {
                 if (!raster.TrySample(wx, wz, out float d, out float roadY)) return cur01;
                 float curM = cur01 * maxH;
                 float bed = roadY - GroundBelowSurface;
 
-                if (d <= flatHw) return bed / maxH;                     // road bed + verge: flat, just under the asphalt
-                if (others.Has(wx, wz)) return cur01;                   // another road's bed: leave it holding that road up
+                bool front = AtBridge(wx, wz, d, out float dw, out _);
+                if (d <= flatHw && !front) return bed / maxH;           // road bed + verge: flat, just under the asphalt
+                if (others.Has(wx, wz)) return cur01;                   // another road's bed or a river: leave it alone
 
                 float x = d - flatHw;
+                if (front)
+                {
+                    // under the first metres of a bridge the embankment ends in a short slope, so it never fills the river
+                    if (curM > bed) return cur01;
+                    x = Mathf.Max(x, Mathf.Sqrt(Mathf.Max(0f, d * d - dw * dw)) * fillRun / AbutmentRun);
+                }
                 float target = curM > bed
                     ? SmoothMin(curM, bed + Off(x, cutRun), toe)        // cut: bank rises from the road, rounds over at the top
                     : SmoothMax(curM, bed - Off(x, fillRun), toe);      // fill: embankment falls away, rounds into the toe
@@ -271,127 +297,249 @@ namespace RuntimeWorldBuilder.Runtime.Features
             // 3b) let the banks settle like real soil: nothing steeper than the angle of repose, no hard creases
             SettleBanks(world, s, settle, raster, others, flatHw, reach, st.maxBankAngle, delta);
 
-            // 4) road surface meshes on land runs
-            for (int i = 0; i < n;)
-            {
-                if (isB[i]) { i++; continue; }
-                int a = i;
-                while (i < n && !isB[i]) i++;
-                int b = i - 1;
-                if (b - a < 1) continue;
+            // 3c) no ground may stick up through a bridge deck
+            if (bridgeRuns.Count > 0)
+                world.ModifyHeights("Road", whole.Min, whole.Max, (wx, wz, cur01) =>
+                {
+                    if (!raster.TrySample(wx, wz, out float d, out _)) d = float.MaxValue;
+                    if (!AtBridge(wx, wz, d, out float dw, out float deckY) || others.HasRoad(wx, wz)) return cur01;
+                    if (dw > flatHw + 1f && others.Has(wx, wz)) return cur01;   // a steep river is higher than the deck further up: keep its banks
+                    float top = deckY - 2f * GroundBelowSurface + Off(Mathf.Max(0f, dw - flatHw), cutRun);
+                    float fade = Mathf.SmoothStep(0f, 1f, (dw - (reach - Fade)) / Fade);
+                    return Mathf.Min(cur01, Mathf.Lerp(top / maxH, cur01, fade));
+                }, delta);
 
-                var line = new List<Vector3>();
-                // at a junction this road sits a few mm under the other one, so the crossing shows one clean surface
-                for (int k = a; k <= b; k++)
-                    line.Add(prof[k] + Vector3.up * (st.surfaceThickness - GroundBelowSurface - (sink[k] ? JunctionSink : 0f)));
-                var surf = SpawnSurface(line, st, mats.Road, parent);
+            // 4) road surface: one continuous line over land and bridges, so markings and slope run on without a seam
+            bool timber = st.surface == RoadSurface.Path;
+            var line = new List<Vector3>(n);
+            // at a junction this road sits a few mm under the other one, so the crossing shows one clean surface
+            for (int k = 0; k < n; k++)
+                line.Add(prof[k] + Vector3.up * (st.surfaceThickness - GroundBelowSurface - (sink[k] ? JunctionSink : 0f)));
+            var bank = Banking(line, st);
+            for (int k = 0; k < n; k++) bank[k] *= toBridge[k];         // decks are level from side to side
+
+            float dist = 0f; int part = 0, next = 0;
+            foreach (var run in bridgeRuns)
+            {
+                int a = Mathf.Max(run.x - 1, 0), b = Mathf.Min(run.y + 1, n - 1);
+                Land(next, a);
+                // 5) the bridge: starts on the last sample of road and ends on the next one
+                SpawnBridge(a, b);
+                next = b;
+            }
+            Land(next, n - 1);
+
+            // road surface on the ground, samples a..b
+            void Land(int a, int b)
+            {
+                if (b <= a) return;
+                var surf = SpawnSurface(line, bank, a, b, st, "Road", SkirtWidth, mats.Road, parent, ref dist, ref part);
                 // a path keeps the mesh only for its colliders (walking, junction detection); the painted dirt is the look
-                if (surf != null && st.surface == RoadSurface.Path)
-                    foreach (var mr in surf.GetComponentsInChildren<MeshRenderer>()) mr.enabled = false;
+                if (timber) foreach (var mr in surf.GetComponentsInChildren<MeshRenderer>()) mr.enabled = false;
+            }
+
+            // driving surface plus the bridge model under and beside it
+            void SpawnBridge(int a, int b)
+            {
+                var go = new GameObject("Bridge");
+                go.transform.SetParent(parent, false);
+                int deckPart = 0, ra = a, rb = b;
+                Mesh planks = null;
+                if (timber)
+                    planks = BuildSurface(line, new float[n], hw, 0f, st.width, st.surfaceThickness, 0.05f, a, b + 1, ref dist);
+                else
+                    SpawnSurface(line, bank, a, b, st, "BridgeDeck", 0.05f, mats.Road, go.transform, ref dist, ref deckPart);
+
+                // guard rails reach a few metres onto the banks, but never across another road
+                while (ra > 0 && a - ra < 4 && !sink[ra - 1]) ra--;
+                while (rb < n - 1 && rb - b < 4 && !sink[rb + 1]) rb++;
+                BridgeModel.Spawn(new BridgeModel.Input
+                {
+                    Line = line, From = a, To = b, RailFrom = ra, RailTo = rb,
+                    Width = st.width, Depth = st.deckThickness, EdgeDrop = Mathf.Max(0f, st.crown) * hw,
+                    Ground = (x, z) => world.TrySampleHeight01(x, z, out float g01) ? g01 * maxH : 0f,
+                }, timber, planks, mats, go.transform);
+                go.AddComponent<BridgeSpan>().Set(line, a, b, hw);
             }
 
             // 4b) keep the road corridor free of trees (out to the verge) and grass (on the asphalt). The terrain edit
             //     above already queued the chunks for regrowth, which will respect this clearing.
             VegetationClearings.Add(parent.gameObject, pts, hw + Mathf.Max(0f, st.verge) + st.treeClearance, hw + 0.5f);
-
-            // 5) bridges
-            foreach (var run in bridgeRuns)
-            {
-                int a = Mathf.Max(run.x - 1, 0), b = Mathf.Min(run.y + 1, n - 1);
-                var deck = new List<Vector3>();
-                for (int k = a; k <= b; k++) deck.Add(prof[k] + Vector3.up * (st.surfaceThickness - GroundBelowSurface));
-
-                var go = RibbonMesh.SpawnChunked("Bridge", deck, st.width, st.deckThickness, 0.125f, true,
-                    mats.Bridge, parent, true, true);
-
-                // railings
-                float rail = hw - 0.1f;
-                foreach (float side in new[] { -rail, rail })
-                {
-                    var rl = RibbonMesh.Offset(deck, side, 1f);
-                    RibbonMesh.SpawnChunked("Rail", rl, 0.2f, 1f, 0.2f, true, mats.Bridge, go.transform, false, true);
-                }
-
-                // pillars down to the ground wherever there is a real gap
-                for (int k = a; k <= b; k += 5)
-                {
-                    if (!world.TrySampleHeight01(pts[k].x, pts[k].y, out float h01)) continue;
-                    float groundY = h01 * maxH - 0.5f;
-                    float deckBottom = y[k] - st.deckThickness;
-                    float height = deckBottom - groundY;
-                    if (height < 1f) continue;
-
-                    var p = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                    p.name = "Pillar";
-                    p.transform.SetParent(go.transform, false);
-                    p.transform.position = new Vector3(pts[k].x, groundY + height * 0.5f, pts[k].y);
-                    p.transform.localScale = new Vector3(1.4f, height * 0.5f, 1.4f);   // cylinder is 2 m tall
-                    p.GetComponent<MeshRenderer>().sharedMaterial = mats.Bridge;
-                }
-            }
             return true;
         }
 
+        /// A road that ends in the water, or right behind a bridge, is carried on straight ahead to firm ground: there has to
+        /// be room to come down from the bridge. If there is no land ahead (a lake), it ends at the shore instead.
+        static void ReachLand(TerrainWorld world, List<Vector2> pts, RoadStyle st, float maxH, Transform self)
+        {
+            const float RunOut = 30f, Farthest = 120f;
+            float margin = st.width * 0.5f + 1.5f;
+            for (int end = 0; end < 2; end++)
+            {
+                pts.Reverse();                                  // handles the start first, then the end
+                int last = pts.Count - 1, near = Mathf.CeilToInt(RunOut / Spacing);
+                int wetAt = -1;
+                for (int i = last; i >= Mathf.Max(0, last - near) && wetAt < 0; i--)
+                    if (WaterRegistry.TryGet(pts[i].x, pts[i].y, margin, out _)) wetAt = i;
+                if (wetAt < 0 || last < 2 || !float.IsNaN(OtherRoadY(pts[last], maxH, self, out _))) continue;
+
+                Vector2 dir = (pts[last] - pts[last - 2]).normalized;
+                float dry = (last - wetAt) * Spacing;
+                for (float d = 0f; dry < RunOut && d < Farthest; d += Spacing)
+                {
+                    Vector2 p = pts[pts.Count - 1] + dir * Spacing;
+                    if (!world.TrySampleHeight01(p.x, p.y, out _)) break;
+                    dry = WaterRegistry.TryGet(p.x, p.y, margin, out _) ? 0f : dry + Spacing;
+                    pts.Add(p);
+                    if (!float.IsNaN(OtherRoadY(p, maxH, self, out _))) break;      // joins another road
+                }
+                if (dry > 0f) continue;
+
+                int shore = pts.Count - 1;
+                while (shore > 0 && WaterRegistry.TryGet(pts[shore].x, pts[shore].y, margin + 4f, out _)) shore--;
+                if (shore >= 2) pts.RemoveRange(shore + 1, pts.Count - shore - 1);
+            }
+        }
+
+        /// Decides where the raised road stands on a bridge and where on an embankment, and returns the bridges
+        /// (first and last sample). A bridge continues past the water until an embankment fits between it and the shore.
+        /// Where another road's bridge already carries the road (onDeck), no second one is built.
+        static List<Vector2Int> ExtendBridges(bool[] isB, bool[] water, bool[] onDeck, float[] lift, float[] y, float[] ground)
+        {
+            const float MaxEmbankment = 4f, Landing = 4f;
+            const int MinLandGap = 8;               // samples: a shorter piece of land between two bridges is bridged too
+            int n = isB.Length;
+            var toWater = new float[n];
+            float run = 1e6f;
+            for (int i = 0; i < n; i++) { run = water[i] ? 0f : run + Spacing; toWater[i] = run; }
+            run = 1e6f;
+            for (int i = n - 1; i >= 0; i--) { run = water[i] ? 0f : run + Spacing; toWater[i] = Mathf.Min(toWater[i], run); }
+
+            for (int i = 0; i < n; i++)
+            {
+                float fill = y[i] - ground[i];
+                if (lift[i] > 0.01f && (fill > MaxEmbankment || toWater[i] < Landing + AbutmentRun * Mathf.Max(0f, fill))) isB[i] = true;
+                if (onDeck[i]) isB[i] = false;
+            }
+
+            var runs = new List<Vector2Int>();
+            for (int i = 0; i < n; i++)
+            {
+                if (!isB[i]) continue;
+                int a = i;
+                while (i + 1 < n && isB[i + 1]) i++;
+                if (runs.Count > 0 && a - runs[runs.Count - 1].y <= MinLandGap &&
+                    System.Array.IndexOf(onDeck, true, runs[runs.Count - 1].y, a - runs[runs.Count - 1].y) < 0)
+                {
+                    for (int k = runs[runs.Count - 1].y; k < a; k++) isB[k] = true;
+                    runs[runs.Count - 1] = new Vector2Int(runs[runs.Count - 1].x, i);
+                }
+                else runs.Add(new Vector2Int(a, i));
+            }
+            return runs;
+        }
+
+        /// 0 on a bridge, easing to 1 about 16 m away from it.
+        static float[] BridgeFade(bool[] isB)
+        {
+            const float Samples = 8f;
+            int n = isB.Length;
+            var f = new float[n];
+            float d = Samples;
+            for (int i = 0; i < n; i++) { d = isB[i] ? -1f : d + 1f; f[i] = d; }
+            d = Samples;
+            for (int i = n - 1; i >= 0; i--)
+            {
+                d = isB[i] ? -1f : d + 1f;
+                f[i] = Mathf.SmoothStep(0f, 1f, Mathf.Min(f[i], d) / Samples);
+            }
+            return f;
+        }
+
+        const float AbutmentRun = 1.5f;             // metres of run per metre of height where an embankment ends at a bridge
         const float JunctionSink = 0.04f;
         static readonly RaycastHit[] hitBuf = new RaycastHit[16];
 
-        /// Height of the highest OTHER road surface straight below p, or NaN if there is none.
-        /// Road surface meshes are named "Road_n" and carry colliders; self is this road's own parent.
-        static float OtherRoadY(Vector2 p, float maxH, Transform self)
+        /// Height of the highest OTHER road or bridge surface straight below p, or NaN if there is none; deck = it is a bridge.
+        /// Surface meshes are named "Road_n" / "BridgeDeck..." and carry colliders; self is this road's own parent.
+        static float OtherRoadY(Vector2 p, float maxH, Transform self, out bool deck)
         {
+            deck = false;
             int c = Physics.RaycastNonAlloc(new Vector3(p.x, maxH + 100f, p.y), Vector3.down, hitBuf, maxH + 400f,
                 ~0, QueryTriggerInteraction.Ignore);
             float best = float.NaN;
             for (int k = 0; k < c; k++)
             {
                 var col = hitBuf[k].collider;
-                if (!col.name.StartsWith("Road_") || col.transform.IsChildOf(self)) continue;
-                if (float.IsNaN(best) || hitBuf[k].point.y > best) best = hitBuf[k].point.y;
+                bool bridge = col.name.StartsWith("BridgeDeck");
+                if (!(bridge || col.name.StartsWith("Road_")) || col.transform.IsChildOf(self)) continue;
+                if (float.IsNaN(best) || hitBuf[k].point.y > best) { best = hitBuf[k].point.y; deck = bridge; }
             }
             return best;
         }
 
-        /// Coarse (3 m) mask of where other roads lie inside this road's work area, grown by one cell to cover
-        /// their skirts. Banks and soil settling skip those cells, so building near a road never undermines it.
+        /// Coarse (3 m) mask of where other roads, rivers and lakes lie inside this road's work area, grown by one cell to
+        /// cover skirts and shores. Banks and soil settling skip those cells, so building near a road never undermines it,
+        /// and a river keeps its banks: without them its water would stand above the ground.
         sealed class RoadMask
         {
             readonly Vector2 min; readonly int w, h; readonly float sp = 3f;
-            readonly bool[] on; readonly bool any;
+            readonly byte[] on; readonly bool any;               // 0 free, 1 water, 2 road
+            const float Shore = 4f;
 
             public RoadMask(PathRaster raster, float maxH, Transform self)
             {
-                min = raster.Min;
-                w = Mathf.CeilToInt((raster.Max.x - min.x) / sp) + 1;
-                h = Mathf.CeilToInt((raster.Max.y - min.y) / sp) + 1;
-                var hitCell = new bool[w * h];
+                // settling soil spreads beyond the banks, so water is looked for in that margin as well
+                min = raster.Min - Vector2.one * SettleGrid.Margin;
+                w = Mathf.CeilToInt((raster.Max.x + SettleGrid.Margin - min.x) / sp) + 1;
+                h = Mathf.CeilToInt((raster.Max.y + SettleGrid.Margin - min.y) / sp) + 1;
+                var hitCell = new byte[w * h];
                 for (int z = 0; z < h; z++)
                     for (int x = 0; x < w; x++)
                     {
                         float wx = min.x + x * sp, wz = min.y + z * sp;
-                        if (!raster.TrySample(wx, wz, out _, out _)) continue;     // outside the work area: never touched
-                        if (!float.IsNaN(OtherRoadY(new Vector2(wx, wz), maxH, self))) { hitCell[z * w + x] = true; any = true; }
+                        if (!raster.TrySample(wx, wz, out _, out _)) continue;     // a ray for every cell of a long road is slow
+                        if (!float.IsNaN(OtherRoadY(new Vector2(wx, wz), maxH, self, out _))) { hitCell[z * w + x] = 2; any = true; }
                     }
+                foreach (var c in WaterRegistry.Circles())
+                {
+                    float r = c.z + Shore;
+                    int x0 = Mathf.Max(0, Mathf.CeilToInt((c.x - r - min.x) / sp)), x1 = Mathf.Min(w - 1, Mathf.FloorToInt((c.x + r - min.x) / sp));
+                    int z0 = Mathf.Max(0, Mathf.CeilToInt((c.y - r - min.y) / sp)), z1 = Mathf.Min(h - 1, Mathf.FloorToInt((c.y + r - min.y) / sp));
+                    for (int z = z0; z <= z1; z++)
+                        for (int x = x0; x <= x1; x++)
+                        {
+                            float dx = min.x + x * sp - c.x, dz = min.y + z * sp - c.y;
+                            if (dx * dx + dz * dz > r * r || hitCell[z * w + x] != 0) continue;
+                            hitCell[z * w + x] = 1; any = true;
+                        }
+                }
                 if (!any) return;
-                on = new bool[w * h];
+                on = new byte[w * h];
                 for (int z = 0; z < h; z++)
                     for (int x = 0; x < w; x++)
                     {
-                        if (!hitCell[z * w + x]) continue;
+                        byte what = hitCell[z * w + x];
+                        if (what == 0) continue;
                         for (int dz = -1; dz <= 1; dz++)
                             for (int dx = -1; dx <= 1; dx++)
                             {
                                 int nx = x + dx, nz = z + dz;
-                                if (nx >= 0 && nz >= 0 && nx < w && nz < h) on[nz * w + nx] = true;
+                                if (nx >= 0 && nz >= 0 && nx < w && nz < h && on[nz * w + nx] < what) on[nz * w + nx] = what;
                             }
                     }
             }
 
-            /// True if (wx, wz) lies under or right beside another road.
-            public bool Has(float wx, float wz)
+            /// True if (wx, wz) lies under or right beside another road or water.
+            public bool Has(float wx, float wz) => At(wx, wz) > 0;
+            /// Same, other roads only.
+            public bool HasRoad(float wx, float wz) => At(wx, wz) == 2;
+
+            int At(float wx, float wz)
             {
-                if (!any) return false;
+                if (!any) return 0;
                 int x = Mathf.RoundToInt((wx - min.x) / sp), z = Mathf.RoundToInt((wz - min.y) / sp);
-                return x >= 0 && z >= 0 && x < w && z < h && on[z * w + x];
+                return x >= 0 && z >= 0 && x < w && z < h ? on[z * w + x] : 0;
             }
         }
 
@@ -402,12 +550,12 @@ namespace RuntimeWorldBuilder.Runtime.Features
             public readonly int W, H;
             public readonly float Sp;
             public readonly float[] Natural;
+            public const float Margin = 40f;                           // room for a slumped bank to spread out
             public readonly bool Valid;
 
             public SettleGrid(TerrainWorld world, TerrainSettings s, PathRaster raster)
             {
                 Sp = Mathf.Max(s.CellSpacing, 3f);
-                const float Margin = 40f;                              // room for a slumped bank to spread out
                 int pad = Mathf.CeilToInt(Margin / Sp);
                 Min = raster.Min - Vector2.one * (pad * Sp);
                 Max = raster.Max + Vector2.one * (pad * Sp);
@@ -569,17 +717,10 @@ namespace RuntimeWorldBuilder.Runtime.Features
         const float SkirtWidth = 0.9f, SkirtBelowGround = 0.15f;
         const int SamplesPerMesh = 48;
 
-        /// Cross-section per sample, left to right: skirt, edge, centre, edge, skirt.
-        /// The centre is crowned so the surface drains to both sides; in curves the whole section tilts toward
-        /// the inside (banking), easing in and out along the road. The skirts run down into the ground so the
-        /// edges never float or show a gap on uneven terrain.
-        static GameObject SpawnSurface(List<Vector3> c, RoadStyle st, Material mat, Transform parent)
+        /// Sideways tilt at every sample: in curves the whole section leans toward the inside, easing in and out.
+        static float[] Banking(List<Vector3> c, RoadStyle st)
         {
             int n = c.Count;
-            if (n < 2) return null;
-            float hw = st.width * 0.5f;
-            float crown = Mathf.Max(0f, st.crown);
-
             float maxBank = Mathf.Max(0f, st.maxBanking);
             float radius = Mathf.Max(5f, st.minCurveRadius);
 
@@ -598,22 +739,31 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 }
                 bank = tmp;
             }
+            return bank;
+        }
 
-            var group = new GameObject("Road");
+        /// Spawns the paved surface over samples a..b of the road, in pieces the camera can cull.
+        /// Cross-section per sample, left to right: skirt, edge, centre, edge, skirt.
+        /// The centre is crowned so the surface drains to both sides. The skirts run down into the ground so the
+        /// edges never float or show a gap on uneven terrain. dist and part carry on from one stretch to the next.
+        static GameObject SpawnSurface(List<Vector3> c, float[] bank, int a, int b, RoadStyle st, string name, float skirt,
+            Material mat, Transform parent, ref float dist, ref int part)
+        {
+            var group = new GameObject(name);
             group.transform.SetParent(parent, false);
-            float dist = 0f; int part = 0;
-            for (int start = 0; start < n - 1; start += SamplesPerMesh - 1)
+            for (int start = a; start < b; start += SamplesPerMesh - 1)
             {
-                int end = Mathf.Min(start + SamplesPerMesh, n);
-                var mesh = BuildSurface(c, bank, hw, crown, st.width, st.surfaceThickness, start, end, ref dist);
-                mesh.name = "Road_" + part++;
+                int end = Mathf.Min(start + SamplesPerMesh, b + 1);
+                var mesh = BuildSurface(c, bank, st.width * 0.5f, Mathf.Max(0f, st.crown), st.width, st.surfaceThickness, skirt,
+                    start, end, ref dist);
+                mesh.name = name + "_" + part++;
                 RibbonMesh.Spawn(mesh.name, mesh, mat, group.transform, true, false);
             }
             return group;
         }
 
         static Mesh BuildSurface(List<Vector3> c, float[] bank, float hw, float crown, float width, float thickness,
-            int from, int to, ref float dist)
+            float skirt, int from, int to, ref float dist)
         {
             const int Cols = 5;
             int n = to - from;
@@ -649,8 +799,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
                 // skirts are anchored to the ground (not the edge), so a raised outer edge is still closed off
                 float skirtY = c[g].y - thickness - SkirtBelowGround;
-                Vector3 ls = le - right * SkirtWidth; ls.y = skirtY;
-                Vector3 rs = re + right * SkirtWidth; rs.y = skirtY;
+                Vector3 ls = le - right * skirt; ls.y = skirtY;
+                Vector3 rs = re + right * skirt; rs.y = skirtY;
 
                 int o = i * Cols;
                 v[o] = ls; v[o + 1] = le; v[o + 2] = centre; v[o + 3] = re; v[o + 4] = rs;

@@ -226,7 +226,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
             if (dir.sqrMagnitude > 1e-6f)
             {
                 bool run = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-                Vector3 step = dir * ((run ? runSpeed : walkSpeed) * dt);
+                Vector3 step = StopAtRails(dir * ((run ? runSpeed : walkSpeed) * dt));
                 Vector3 next = feet + step;
 
                 if (TryGround(next, out float gy))
@@ -256,9 +256,32 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
             y = h01 * s.maxHeight;
             var origin = new Vector3(p.x, groundY + stepHeight, p.z);
-            if (Physics.Raycast(origin, Vector3.down, out var hit, stepHeight + 6f))
-                y = Mathf.Max(y, hit.point.y);
+            foreach (var hit in Physics.RaycastAll(origin, Vector3.down, stepHeight + 6f))
+                if (hit.collider.name != BridgeModel.RailName) y = Mathf.Max(y, hit.point.y);   // never climb onto a rail
             return true;
+        }
+
+        /// The part of a step a bridge rail allows: the player slides along the rail instead of walking through it.
+        Vector3 StopAtRails(Vector3 step)
+        {
+            const float Radius = 0.3f;
+            for (int i = 0; i < 3; i++)                      // again after sliding: two rails can meet at an angle
+            {
+                if (step.sqrMagnitude < 1e-8f) return Vector3.zero;
+                bool blocked = false;
+                foreach (var hit in Physics.SphereCastAll(feet + Vector3.up * 0.7f, Radius, step.normalized, step.magnitude + 0.05f))
+                {
+                    // distance 0 = already touching: Unity gives no usable normal, and backing away must stay possible
+                    if (hit.collider.name != BridgeModel.RailName || hit.distance <= 0f) continue;
+                    Vector3 n = hit.normal; n.y = 0f; n.Normalize();
+                    float into = Vector3.Dot(step, n);
+                    if (into >= 0f) continue;
+                    step -= n * into;
+                    blocked = true;
+                }
+                if (!blocked) return step;
+            }
+            return Vector3.zero;
         }
 
         void ApplyCamera()

@@ -22,6 +22,9 @@ namespace RuntimeWorldBuilder.Runtime.World
         List<EditHook> pendingHooks;
 
         public event Action HistoryChanged;
+        /// Raised at the end of every edit that touched the terrain, while its undo step is still open: whatever a
+        /// listener changes (rivers following the ground) belongs to the same step.
+        public static event Action<TerrainWorld> EditEnding;
 
         public bool CanUndo => depth == 0 && undoStack.Count > 0;
         public bool CanRedo => depth == 0 && redoStack.Count > 0;
@@ -150,6 +153,11 @@ namespace RuntimeWorldBuilder.Runtime.World
         public void EndEdit()
         {
             if (depth == 0) return;
+            if (depth == 1 && pendingSnaps.Count > 0)
+            {
+                Run(() => EditEnding?.Invoke(this));
+                depth = 1;                                  // even if a listener failed half way through its own edit
+            }
             if (--depth > 0) return;
 
             var op = new EditOp { Label = pendingLabel };

@@ -16,5 +16,9 @@ namespace RuntimeWorldBuilder.EditorTools
         /// <summary>Runs the road-curve self-check (no curve tighter than the minimum radius). Results go to the Console.</summary>
         [MenuItem("Tools/Runtime World Builder/Self-Checks/Road Curves")]
         static void RoadCurves() => Runtime.Features.RoadRouter.SelfCheckFillet();
+
+        /// <summary>Runs the bridge-profile self-check (clears the water, no sudden steps). Results go to the Console.</summary>
+        [MenuItem("Tools/Runtime World Builder/Self-Checks/Bridges")]
+        static void Bridges() => Runtime.Features.BridgeModel.SelfCheck();
     }
 }

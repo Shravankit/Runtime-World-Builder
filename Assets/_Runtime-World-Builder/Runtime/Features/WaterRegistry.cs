@@ -21,6 +21,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
     {
         public List<Vector3> Points = new();  // x/z world, y = water surface (metres)
         public float HalfWidth;
+        public float[] Fit;                    // how well each point sat in the ground when built (see WaterBuilder.Misfit)
         public Vector2 Min, Max;               // XZ bounds of Points, set by WaterRegistry.Add
 
         public bool NearBounds(float x, float z, float margin)
@@ -57,6 +58,14 @@ namespace RuntimeWorldBuilder.Runtime.Features
         public static void Remove(RiverData r) => rivers.Remove(r);
         public static void Clear() { lakes.Clear(); rivers.Clear(); }
 
+        /// All water as overlapping circles (x, z, radius).
+        public static IEnumerable<Vector3> Circles()
+        {
+            foreach (var l in lakes) yield return new Vector3(l.Center.x, l.Center.y, l.Radius * 1.3f);
+            foreach (var r in rivers)
+                foreach (var p in r.Points) yield return new Vector3(p.x, p.z, r.HalfWidth);
+        }
+
         public static bool TryGet(float x, float z, float margin, out float level)
         {
             level = float.MinValue;
@@ -72,19 +81,24 @@ namespace RuntimeWorldBuilder.Runtime.Features
             }
 
             foreach (var r in rivers)
-                if (r.NearBounds(x, z, margin))
-                    for (int i = 0; i < r.Points.Count - 1; i++)
-                    {
-                        Vector3 a = r.Points[i], b = r.Points[i + 1];
-                        float abx = b.x - a.x, abz = b.z - a.z, len2 = abx * abx + abz * abz;
-                        float t = len2 > 1e-8f ? Mathf.Clamp01(((x - a.x) * abx + (z - a.z) * abz) / len2) : 0f;
-                        float dx = x - (a.x + abx * t), dz = z - (a.z + abz * t);
-                        if (dx * dx + dz * dz <= (r.HalfWidth + margin) * (r.HalfWidth + margin))
-                        {
-                            level = Mathf.Max(level, Mathf.Lerp(a.y, b.y, t));
-                            hit = true;
-                        }
-                    }
+            {
+                if (!r.NearBounds(x, z, margin)) continue;
+                // the level where the river is closest: further up a steep river the water stands metres higher
+                float best = r.HalfWidth + margin, at = float.MinValue;
+                for (int i = 0; i < r.Points.Count - 1; i++)
+                {
+                    Vector3 a = r.Points[i], b = r.Points[i + 1];
+                    float abx = b.x - a.x, abz = b.z - a.z, len2 = abx * abx + abz * abz;
+                    float t = len2 > 1e-8f ? Mathf.Clamp01(((x - a.x) * abx + (z - a.z) * abz) / len2) : 0f;
+                    float dx = x - (a.x + abx * t), dz = z - (a.z + abz * t);
+                    if (dx * dx + dz * dz > best * best) continue;
+                    best = Mathf.Sqrt(dx * dx + dz * dz);
+                    at = Mathf.Lerp(a.y, b.y, t);
+                }
+                if (at == float.MinValue) continue;
+                level = Mathf.Max(level, at);
+                hit = true;
+            }
             return hit;
         }
     }
@@ -96,7 +110,12 @@ namespace RuntimeWorldBuilder.Runtime.Features
         public Material road, bridge, water, lake;
 
         public Material Road => road != null ? road : road = Make(new Color(0.18f, 0.18f, 0.2f), false);
-        public Material Bridge => bridge != null ? bridge : bridge = Make(new Color(0.55f, 0.55f, 0.52f), false);
+        [Tooltip("Bridges of path roads / steel rails of asphalt bridges. Empty = Resources/BridgeWood, BridgeSteel.")]
+        public Material bridgeWood, bridgeSteel;
+        /// Concrete of asphalt bridges: the inspector material, else Resources/BridgeConcrete.
+        public Material Bridge => bridge != null ? bridge : bridge = Load("BridgeConcrete", new Color(0.55f, 0.55f, 0.52f));
+        public Material BridgeWood => bridgeWood != null ? bridgeWood : bridgeWood = Load("BridgeWood", new Color(0.36f, 0.27f, 0.19f));
+        public Material BridgeSteel => bridgeSteel != null ? bridgeSteel : bridgeSteel = Load("BridgeSteel", new Color(0.6f, 0.62f, 0.64f));
         public Material Water => water != null ? water : water = MakeWater(false);
         public Material Lake => lake != null ? lake : lake = MakeWater(true);
         public Material waterfall;
@@ -121,6 +140,13 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 var sh = Resources.Load<Shader>("Pond");
                 return pond = sh != null && sh.isSupported ? new Material(sh) : Lake;
             }
+        }
+
+        /// A material from a Resources folder, or a plain coloured one if it is missing.
+        static Material Load(string name, Color fallback)
+        {
+            var m = Resources.Load<Material>(name);
+            return m != null ? m : Make(fallback, false);
         }
 
         static Material MakeWater(bool still)

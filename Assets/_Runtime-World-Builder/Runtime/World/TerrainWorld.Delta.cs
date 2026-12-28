@@ -17,6 +17,13 @@ namespace RuntimeWorldBuilder.Runtime.World
 
         public bool IsEmpty => Chunks.Count == 0;
 
+        /// Empty record, or a copy that can be added to while the original stays as it is (undo needs it).
+        public HeightDelta(HeightDelta from = null)
+        {
+            if (from == null) return;
+            foreach (var kv in from.Chunks) Chunks[kv.Key] = new List<Cell>(kv.Value);
+        }
+
         public void Add(Vector2Int chunk, int x, int z, float before, float after)
         {
             if (!Chunks.TryGetValue(chunk, out var list)) Chunks[chunk] = list = new List<Cell>();

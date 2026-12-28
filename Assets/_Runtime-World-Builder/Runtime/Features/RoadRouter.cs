@@ -6,11 +6,12 @@ using UnityEngine;
 namespace RuntimeWorldBuilder.Runtime.Features
 {
     /// Lays a road out the way an engineer would: between each pair of clicked points it finds the cheapest
-    /// route over the terrain, where steep ground costs a lot and water costs a little extra. Roads therefore
+    /// route over the terrain, where steep ground, every bridge and the surroundings of another bridge cost extra. Roads therefore
     /// wind along hillsides, follow valleys and switch back on mountains instead of going straight up.
     /// The route is then simplified and eased so no curve is tighter than the style's minimum radius.
     public static class RoadRouter
     {
+        const float BridgeGap = 8f;            // metres kept free between two bridges
         const int MaxCells = 360_000;          // per segment; bigger areas use coarser cells
 
         // 16 directions: 8 neighbours + 8 "knight" moves, so routes are not stuck at 45 degree angles
@@ -29,23 +30,35 @@ namespace RuntimeWorldBuilder.Runtime.Features
             if (control.Count < 2) return new List<Vector2>(control);
 
             float cell = Mathf.Max(3f, s.CellSpacing);
+            float hw = st.width * 0.5f;
+            // places another bridge already stands (x, z, distance to keep), so two bridges never overlap
+            var keepOff = new List<Vector3>();
+            foreach (var bridge in Object.FindObjectsByType<BridgeSpan>(FindObjectsSortMode.None))
+                foreach (var p in bridge.Points) keepOff.Add(new Vector3(p.x, p.y, p.z + hw + BridgeGap));
+
             var rough = new List<Vector2> { control[0] };
             for (int i = 0; i < control.Count - 1; i++)
             {
-                var seg = CachedSegment(world, s, control[i], control[i + 1], st, cell);
-                for (int k = 1; k < seg.Count; k++) rough.Add(seg[k]);   // seg[0] == previous end
+                var seg = CachedSegment(world, s, control[i], control[i + 1], st, cell, keepOff);
+                for (int k = 1; k < seg.Count; k++)                     // seg[0] == previous end
+                {
+                    rough.Add(seg[k]);
+                    // this road's own crossing counts too when it comes back over the same river
+                    if (WaterRegistry.TryGet(seg[k].x, seg[k].y, hw, out _)) keepOff.Add(new Vector3(seg[k].x, seg[k].y, st.width + BridgeGap));
+                }
             }
 
             // drop the grid staircase but keep the shape of the route
             var simple = Simplify(rough, cell * 0.8f);
             // cut out detours the terrain does not force, so flat ground gets real straights
-            simple = Straighten(world, s, simple, st, cell);
+            simple = Straighten(world, s, simple, st, cell, keepOff);
             // straights joined by circular arcs: no curve tighter than the floor, so the ribbon never folds over itself
             float floor = Mathf.Max(st.width * 1.25f, 8f);
             var line = Fillet(simple, Mathf.Max(st.minCurveRadius, floor), floor, spacing * 0.5f);
             // the arcs can only shorten a route; if it got much longer something degenerate happened, keep the route
-            if (Length(line) > Length(simple) * 1.5f + 50f) line = simple;
-            return PathSpline.Sample(line, spacing);
+            if (Length(line) > Length(simple) * 1.5f + 50f) return PathSpline.Sample(simple, spacing);
+            // no spline here: next to a long straight it overshoots the short arc points and folds the road back on itself
+            return PathSpline.Even(line, spacing);
         }
 
         /// Total length of a polyline (infinite if any point is not a finite number).
@@ -57,8 +70,8 @@ namespace RuntimeWorldBuilder.Runtime.Features
         }
 
         /// String-pulling: from each vertex, jump to the farthest later vertex that a straight road can reach without
-        /// climbing steeper than maxGrade or crossing water. Bends the terrain needs (hillsides, switchbacks) stay.
-        static List<Vector2> Straighten(TerrainWorld world, TerrainSettings s, List<Vector2> p, RoadStyle st, float cell)
+        /// climbing steeper than maxGrade, crossing water or passing another bridge. Bends the terrain needs (hillsides, switchbacks) stay.
+        static List<Vector2> Straighten(TerrainWorld world, TerrainSettings s, List<Vector2> p, RoadStyle st, float cell, List<Vector3> keepOff)
         {
             if (p.Count < 3) return p;
             const int LookAhead = 16;                          // bounds the cost; chained jumps still cover long runs
@@ -66,7 +79,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
             for (int i = 0; i < p.Count - 1;)
             {
                 int j = Mathf.Min(p.Count - 1, i + LookAhead);
-                while (j > i + 1 && !Drivable(world, s, p[i], p[j], st, cell)) j--;
+                while (j > i + 1 && !Drivable(world, s, p[i], p[j], st, cell, keepOff)) j--;
                 res.Add(p[j]);
                 i = j;
             }
@@ -74,7 +87,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
         }
 
         /// True when the straight line a-b stays on the terrain, off water, and no steeper than the road's max grade.
-        static bool Drivable(TerrainWorld world, TerrainSettings s, Vector2 a, Vector2 b, RoadStyle st, float cell)
+        static bool Drivable(TerrainWorld world, TerrainSettings s, Vector2 a, Vector2 b, RoadStyle st, float cell, List<Vector3> keepOff)
         {
             float len = Vector2.Distance(a, b);
             // grade over >= 10 m: the road profile is smoothed later, so small lumps must not block a straight
@@ -89,6 +102,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 float h = h01 * maxH;
                 if (Mathf.Abs(h - prev) / run > st.maxGrade) return false;
                 if (WaterRegistry.TryGet(q.x, q.y, st.width * 0.5f, out _)) return false;
+                if (keepOff.Exists(o => (new Vector2(o.x, o.y) - q).sqrMagnitude < o.z * o.z)) return false;
                 prev = h;
             }
             return true;
@@ -212,6 +226,12 @@ namespace RuntimeWorldBuilder.Runtime.Features
                     float k = Mathf.Abs(Vector2.SignedAngle(a, b)) * Mathf.Deg2Rad / len;
                     Debug.Assert(k <= 1.3f / Floor, $"curve tighter than {Floor} m at {line[i]} (radius {1f / k:F1} m)");
                 }
+                var road = PathSpline.Even(line, 2f);        // what the road is really built from
+                for (int i = 1; i < road.Count - 1; i++)
+                {
+                    float turn = Vector2.Angle(road[i] - road[i - 1], road[i + 1] - road[i]);
+                    Debug.Assert(turn < 20f, $"road folds by {turn:F0} degrees at {road[i]}");
+                }
             }
             Debug.Log("Road fillet self-check done (failed asserts above, if any).");
         }
@@ -222,14 +242,14 @@ namespace RuntimeWorldBuilder.Runtime.Features
 
         /// The A* search is the slow part of a rebuild. Moving one point only changes its two segments, so the
         /// others come from this cache. The ground height at both ends is part of the key, so re-carved ends miss.
-        static List<Vector2> CachedSegment(TerrainWorld world, TerrainSettings s, Vector2 a, Vector2 b, RoadStyle st, float cell)
+        static List<Vector2> CachedSegment(TerrainWorld world, TerrainSettings s, Vector2 a, Vector2 b, RoadStyle st, float cell, List<Vector3> keepOff)
         {
             world.TrySampleHeight01(a.x, a.y, out float ha);
             world.TrySampleHeight01(b.x, b.y, out float hb);
             string key = $"{a.x:F2},{a.y:F2},{b.x:F2},{b.y:F2},{ha:F4},{hb:F4},{st.width},{st.maxGrade},{st.slopeAvoidance},{cell}";
             if (segCache.TryGetValue(key, out var hit)) return hit;
             if (segCache.Count > 512) segCache.Clear();          // bound memory; refilling is just a slower rebuild
-            var seg = RouteSegment(world, s, a, b, st, cell);
+            var seg = RouteSegment(world, s, a, b, st, cell, keepOff);
             segCache[key] = seg;
             return seg;
         }
@@ -238,7 +258,7 @@ namespace RuntimeWorldBuilder.Runtime.Features
         static void ResetCache() => segCache.Clear();
 
         // ------------------------------------------------------------------ A* over a height grid
-        static List<Vector2> RouteSegment(TerrainWorld world, TerrainSettings s, Vector2 a, Vector2 b, RoadStyle st, float cell)
+        static List<Vector2> RouteSegment(TerrainWorld world, TerrainSettings s, Vector2 a, Vector2 b, RoadStyle st, float cell, List<Vector3> keepOff)
         {
             float dist = Vector2.Distance(a, b);
             if (dist < cell * 4f) return new List<Vector2> { a, b };
@@ -271,6 +291,16 @@ namespace RuntimeWorldBuilder.Runtime.Features
                 if (water[idx] == 0)
                     water[idx] = WaterRegistry.TryGet(min.x + (idx % w) * cell, min.y + (idx / w) * cell, hw, out _) ? (sbyte)2 : (sbyte)1;
                 return water[idx] == 2;
+            }
+
+            var taken = new bool[count];                       // too close to another bridge
+            foreach (var o in keepOff)
+            {
+                int x0 = Mathf.Max(0, Mathf.CeilToInt((o.x - o.z - min.x) / cell)), x1 = Mathf.Min(w - 1, Mathf.FloorToInt((o.x + o.z - min.x) / cell));
+                int z0 = Mathf.Max(0, Mathf.CeilToInt((o.y - o.z - min.y) / cell)), z1 = Mathf.Min(h - 1, Mathf.FloorToInt((o.y + o.z - min.y) / cell));
+                for (int z = z0; z <= z1; z++)
+                    for (int x = x0; x <= x1; x++)
+                        if ((new Vector2(min.x + x * cell - o.x, min.y + z * cell - o.y)).sqrMagnitude < o.z * o.z) taken[z * w + x] = true;
             }
 
             int Idx(Vector2 p) =>
@@ -321,9 +351,15 @@ namespace RuntimeWorldBuilder.Runtime.Features
                     // gentle ground is almost free, ground steeper than the road may climb is very expensive
                     float mult = 1f + avoid * 0.6f * r * r;
                     if (r > 1f) mult += avoid * 10f * (r - 1f) + 2f;
-                    if (IsWater(ni)) mult += 3f;                  // cross water only where it is narrow
+                    if (taken[ni]) mult += 25f;                   // only if a clicked point leaves no other way
 
                     float ng = g[cur] + len * mult;
+                    if (IsWater(ni))
+                    {
+                        // cross water straight, where it is narrow, and only once: every bridge costs a detour's worth
+                        ng += len * 6f;
+                        if (!IsWater(cur)) ng += 60f;
+                    }
                     if (ng >= g[ni]) continue;
                     g[ni] = ng;
                     from[ni] = cur;
