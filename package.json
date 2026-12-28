@@ -1,0 +1,20 @@
+{
+  "name": "com.shravankit.runtime-world-builder",
+  "version": "1.0.0",
+  "displayName": "Runtime World Builder",
+  "description": "Terrain editor window: sculpt, stamp, draw roads, rivers and lakes with bridges, and import or export .rwbworld files. Open it with Tools > Runtime World Builder > World Editor.",
+  "unity": "6000.6",
+  "documentationUrl": "https://github.com/Shravankit/Runtime-World-Builder",
+  "author": { "name": "Shravankit", "url": "https://github.com/Shravankit" },
+  "dependencies": {
+    "com.unity.render-pipelines.universal": "17.6.0",
+    "com.unity.modules.audio": "1.0.0",
+    "com.unity.modules.imageconversion": "1.0.0",
+    "com.unity.modules.imgui": "1.0.0",
+    "com.unity.modules.jsonserialize": "1.0.0",
+    "com.unity.modules.particlesystem": "1.0.0",
+    "com.unity.modules.physics": "1.0.0",
+    "com.unity.modules.terrain": "1.0.0",
+    "com.unity.modules.terrainphysics": "1.0.0"
+  }
+}
