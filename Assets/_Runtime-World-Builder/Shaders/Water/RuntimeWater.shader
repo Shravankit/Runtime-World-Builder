@@ -146,6 +146,7 @@ Shader "RuntimeWorldBuilder/Water"
                 // below, which made it a full mirror of the dark ground (black water)
                 float3 surfN = normalize(cross(dp1, dp2));
                 surfN *= surfN.y < 0.0 ? -1.0 : 1.0;
+                if (_Mode > 0.5) surfN = up;         // still water is flat; far away the derivatives are only noise
                 float3 dp2perp = cross(dp2, up), dp1perp = cross(up, dp1);
                 float3 Tt = dp2perp * du1.x + dp1perp * du2.x;   // along UV.x (across the river)
                 float3 Bt = dp2perp * du1.y + dp1perp * du2.y;   // along UV.y (downstream)
